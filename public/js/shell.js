@@ -13,9 +13,10 @@ import { openSettings } from './settings.js';
 import { Hub, openHub, openApps } from './hub.js';
 import { Dock, foldDock } from './dock.js';
 import { SnowFx } from './events.js';
-import { PolicyGate } from './app.js';
+
 import { appEntryHints } from './hints.js';
 import { StartCards } from './growth.js';
+import { PolicyGate } from './app.js';      // общий экран согласия с политикой
 import { hashFromHistory } from './back.js';     // общий экран согласия с политикой
 
 // ═════ Каркас ═════
