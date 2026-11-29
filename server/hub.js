@@ -89,7 +89,9 @@ H['clip.add'] = (c, p) => {
   const imp = C.canImport(u); if (!imp) perDay(u, 'clips', 30, 'На сегодня хватит клипов. Оставьте что-нибудь на завтра.');
   const k = { id: id(), by: u.id, url: m.url, w: int(m.w, 0, 20000), h: int(m.h, 0, 20000), dur, size: int(m.size, 0, 2e9), text: str(p.text, 300), ts: imp && Number(p.ts) > 0 ? Math.min(now() + 31 * 864e5, Math.round(Number(p.ts))) : now(), likes: {}, views: 0, cm: [] };
   db.clips[k.id] = k; clipOrder = null; save();
-  return clipView(k, u.id);
+  const rw = imp ? 0 : require('./rewards').onClip(u, k);      // видео — самый дорогой труд, награда только за своё
+  const v = clipView(k, u.id); if (rw) v.reward = rw;
+  return v;
 };
 // Порядок клипов — рекомендации: сначала то, что человек ещё не видел; выше свежее, с откликом и от тех, на кого он подписан.
 // Соседние клипы одного автора разводятся штрафом. Порядок считается при открытии и держится, пока ленту листают.

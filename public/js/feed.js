@@ -48,6 +48,7 @@ function Composer({ onPost }) {
     <div class="feed-new-r"><${Avatar} u=${S.me} src=${S.me.avatar} name=${userName(S.me)} color=${S.me.color} s=${40} />
       <textarea rows="2" maxlength="2000" placeholder="Что нового? Расскажите всем." value=${text} onInput=${e => setText(e.target.value)}></textarea></div>
     ${pics.length > 0 && html`<div class="feed-pre">${pics.map(u => html`<span key=${u}><img src=${u} alt="" /><button title="Убрать" aria-label="Убрать картинку" onClick=${() => setPics(p => p.filter(x => x !== u))}><${Icon} n="x" s=${13} /></button></span>`)}</div>`}
+    ${(S.flags || {}).stars && html`<p class="feed-new-rw" title="Подробнее — в кошельке: Настройки → Листики и Премиум"><${Icon} n="leaf" s=${13} /> ${pics.length ? 'Запись с фото или видео приносит листики — их платят за труд.' : 'За первую запись дня — листики. Их платят за творчество, а не за нажатия.'}</p>`}
     <div class="feed-new-f"><button class="btn ghost" disabled=${busy || pics.length >= 4} onClick=${attach}><${Icon} n="image" s=${16} /> Картинка</button>
       <button class="btn" disabled=${busy || !(text.trim() || pics.length)} onClick=${send}><${Icon} n="send" s=${16} /> Опубликовать</button></div>
   </div>`;

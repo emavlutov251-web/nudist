@@ -13,6 +13,7 @@ const GuildsSeed = require('./guilds-seed');
 const Cards = require('./cards');
 const Rp = require('./rp');
 require('./feed');
+require('./rewards');
 const Push = require('./push');
 const Ask = require('./ask');
 const Share = require('./share');

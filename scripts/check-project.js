@@ -17,7 +17,8 @@ const fonts = fs.existsSync(path.join(ROOT, 'public/fonts')) ? ls('public/fonts'
 
 // 2. методы: что вызывает интерфейс и что умеет сервер
 const server = ls('server').filter(f => f.endsWith('.js')).map(f => rd('server/' + f)).join('\n');
-const have = new Set([...server.matchAll(/^H\['([\w.]+)'\]/gm)].map(m => m[1]));
+// Методы объявляют двумя способами: H['x.y'] = … и Rpc.H['x.y'] = … (так делает rewards.js, чтобы не плодить циклы).
+const have = new Set([...server.matchAll(/^(?:Rpc\.)?H\['([\w.]+)'\]/gm)].map(m => m[1]));
 const client = [...ls('public/js').filter(f => f.endsWith('.js') && f !== 'emoji-data.js' && f !== 'icons.js').map(f => rd('public/js/' + f)), ...ls('public/miniapps').filter(f => f.endsWith('.js')).map(f => rd('public/miniapps/' + f))].join('\n');
 const used = new Set([...client.matchAll(/\b(?:rpc|call|act)\(\s*'([a-z][\w.]*)'/g)].map(m => m[1]).filter(m => m.includes('.') || have.has(m)));
 // имя, собранное из частей ('cards.' + d.m в мосту мини-приложений), проверять нечего — такие пропускаем

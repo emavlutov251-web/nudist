@@ -115,7 +115,10 @@ document.addEventListener('click', () => { try { if ('Notification' in window &&
 addEventListener('dragstart', e => { e.preventDefault(); });
 for (const ev of ['dragover', 'drop']) addEventListener(ev, e => { const t = e.target; if (!(t && t.closest && t.closest('.chat')) || !(e.dataTransfer && [...e.dataTransfer.types].includes('Files'))) e.preventDefault(); });
 // Страница не должна уезжать: если что-то всё же прокрутило окно (фокус в поле, клавиатура), возвращаем на место.
-addEventListener('scroll', () => { if (scrollX || scrollY) scrollTo(0, 0); }, { passive: true });
+// Слушаем не сам scroll, а его редкие всплески: при каждом событии scrollTo(0,0) устраивает перерасчёт
+// вёрстки и отбирает инерцию у списков, поэтому дёргаем только когда окно реально уехало.
+let sbT = 0;
+addEventListener('scroll', () => { if (!(scrollX || scrollY) || sbT) return; sbT = setTimeout(() => { sbT = 0; if (scrollX || scrollY) scrollTo(0, 0); }, 80); }, { passive: true });
 async function handleHash(first) {
   // Нажали уведомление «Вышло обновление» — сразу показываем окно обновления, а не чат.
   // Так человек, у которого стоит старая сборка, попадает ровно туда, где можно скачать новую.

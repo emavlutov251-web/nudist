@@ -180,14 +180,41 @@ export function StarsModal({ id }) {
     <div class="stars-hero"><span class="sh-n">${fmtNum(u.stars || 0)} 🍃</span><p>Листики — внутренние значки «Нудиста». Их можно заработать, подарить и потратить, а можно и докупить набором.</p>
       <div class="row"><button class="btn" disabled=${busy || u.lastDaily === new Date().toISOString().slice(0, 10)} onClick=${daily}><${Icon} n="gift" s=${16} /> ${u.lastDaily === new Date().toISOString().slice(0, 10) ? 'Бонус уже собран' : 'Ежедневный бонус'}${u.dailyRun > 1 ? ` · ${u.dailyRun} дн.` : ''}</button><button class="btn ghost" onClick=${game}><${Icon} n="gamepad-2" s=${16} /> Играть в «Листопад»</button><button class="btn ghost" onClick=${() => shareLeaves()}><${Icon} n="send" s=${16} /> Поделиться</button></div></div>
     <${PayBlock} />
+    <${RewardsBlock} />
     <${LeafHistory} />
     <div class=${cx('prem', prem && 'on')}><h3><${Icon} n="store" /> Магазин и подписка</h3>
       ${prem ? html`<p>Тариф ${TIER[u.tier] || 'Plus'} действует до ${new Date(u.premiumUntil).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}.</p>` : html`<p>Рамки для аватара, цветное имя, эффекты сообщений, темы и стикеры — за листики. Подписка Plus, Pro или Max даёт часть украшений бесплатно и прибавку к листикам.</p>`}
       <div class="row"><button class="btn warn" onClick=${() => { closeModal(id); openShop('cosmetics'); }}><${Icon} n="sparkles" s=${16} /> Украшения</button><button class="btn ghost" onClick=${() => { closeModal(id); openShop('plans'); }}><${Icon} n="crown" s=${16} /> ${prem ? 'Тарифы' : 'Подписка'}</button><button class="btn ghost" onClick=${() => { closeModal(id); openShop('season'); }}><${Icon} n="calendar" s=${16} /> Сезон</button></div></div>
-    <p class="hint">Откуда берутся листики: ежедневный бонус ${lf.dailyMin === lf.dailyMax ? lf.dailyMin : `от ${lf.dailyMin} до ${lf.dailyMax}`} 🍃 (растёт на ${lf.dailyStep || 3} за каждый день подряд, пропуск начинает заново), «Листопад» — листик за каждые ${lf.per} тапов, не больше ${lf.limit} 🍃 в день, листики за мини-игры (до 30 🍃 в день на все игры вместе), задания и пропуск сезона и 100 🍃 за приглашённого друга. Деревья не резиновые.</p>
+    <p class="hint">Откуда берутся листики: ежедневный бонус ${lf.dailyMin === lf.dailyMax ? lf.dailyMin : `от ${lf.dailyMin} до ${lf.dailyMax}`} 🍃 (растёт на ${lf.dailyStep || 3} за каждый день подряд, пропуск начинает заново), «Листопад» — листик за каждые ${lf.per} тапов, не больше ${lf.limit} 🍃 в день, листики за мини-игры (до 30 🍃 в день на все игры вместе), задания и пропуск сезона, награды за записи и клипы (см. «За творчество» выше) и 100 🍃 за приглашённого друга. Деревья не резиновые.</p>
     <p class="hint">На что ещё тратить: буст группы (${(S.prices || {}).boost || 200} 🍃${u.freeBoosts ? `, у вас ${u.freeBoosts} в подарок от подписки` : ''}), платные каналы, подарки друзьям.</p><//>`;
 }
 
+// ═════ Награды за творчество ═════
+// Человек видит, за что ему заплатили и сколько ещё можно заработать сегодня.
+function RewardsBlock() {
+  const [d, setD] = useState(null), [busy, setBusy] = useState(false);
+  const load = () => rpc('rewards.info').then(setD).catch(() => {});
+  useEffect(() => { load(); }, []);
+  const claim = async () => { setBusy(true); const r = await call('rewards.claim'); setBusy(false); if (r) { toast(`+${r.n} 🍃 за первую публикацию`); confetti(); sfx('coin'); load(); } };
+  if (!d || d.zeroDay) return null;
+  const r = d.rates || {}, pct = Math.min(100, Math.round((d.n / Math.max(1, d.cap)) * 100));
+  const canClaim = !S.me.firstRw;
+  return html`<div class="rw-block"><h3><${Icon} n="sparkles" s=${16} /> За творчество</h3>
+    <p>Листики платят за то, что вы делаете город живее, — и только за сделанное, а не за нажатия.</p>
+    <div class="rw-bar" title="Сколько уже начислено сегодня"><i style=${`width:${pct}%`}></i><span>${d.n} из ${d.cap} 🍃 сегодня</span></div>
+    <div class="rw-grid">
+      <span><b>+${r.post} 🍃</b> первая запись дня</span>
+      <span><b>+${r.media} 🍃</b> запись с фото или видео</span>
+      <span><b>+${r.clip} 🍃</b> первый клип дня</span>
+      <span><b>+${r.like3} / +${r.like5} 🍃</b> за 3-й и 5-й лайк вашей записи</span>
+      <span><b>+${r.comment} 🍃</b> комментарий под чужой записью (до ${r.commentMax} в день)</span>
+      <span><b>+${r.first} 🍃</b> за первую публикацию</span>
+      ${r.premPct > 0 && html`<span><b>+${r.premPct}%</b> к каждой награде с подпиской</span>`}
+    </div>
+    ${d.log && d.log.length > 0 && html`<p class="hint">Последнее: ${d.log.slice(0, 3).map(x => `+${x.n} 🍃`).join(', ')}. Потолок — ${d.cap} 🍃 в день, чтобы листики оставались ценными, а подписка — выгодной.</p>`}
+    ${canClaim && html`<button class="btn ghost" disabled=${busy} onClick=${claim}><${Icon} n="gift" s=${16} /> Забрать награду за первую публикацию</button>`}
+  </div>`;
+}
 // ═════ Поделиться листиками ═════
 export const shareLeaves = to => { if (!S.flags.stars) return toast('Листики временно отключены', 'err'); openModal(ShareLeaves, { to }); };
 const leafWord = n => plural(n, ['листик', 'листика', 'листиков']);

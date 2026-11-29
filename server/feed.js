@@ -6,6 +6,9 @@ const C = require('./core');
 const R = require('./rpc');
 const { db, save, now, id, need, str, int, isUpload, pubUser } = C;
 const H = R.H;
+// Модуль наград требует только core, поэтому берём его лениво — как events.js,
+// чтобы порядок загрузки сервера не зависел от нас.
+const reward = () => require('./rewards');
 
 db.posts = db.posts || {};        // записи: id → запись
 const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
@@ -92,10 +95,22 @@ function recommend(u) {
   });
   for (const it of channelItems(u)) {
     if (hide.has('ch.' + it.chat)) continue;
-    const member = !!(db.chats[it.chat].members || {})[u.id];
-    let s = (0.12 + 0.88 / (1 + (t - it.ts) / 36e5 / 30)) * (0.85 + 0.3 * noise(u.id + day + it.id)) * (member ? 1.4 : 0.9) * (it.media.length ? 1.1 : 1);
+    const own = !!(db.chats[it.chat].members || {})[u.id];
+    // Записи своих каналов в «Для вас» не прячем никогда: человек сам на них подписался,
+    // а скрытие канала из ленты — про рекомендации чужих, не про свои подписки.
+    if (hide.has('ch.' + it.chat) || (!own && hide.has('ch.' + it.chat))) continue;
+    let s = (0.12 + 0.88 / (1 + (t - it.ts) / 36e5 / 30)) * (0.85 + 0.3 * noise(u.id + day + it.id)) * (own ? 1.4 : 0.9) * (it.media.length ? 1.1 : 1);
     if (chSeen(u, it)) s *= 0.03;
     scored.push({ ref: it, by: 'ch.' + it.chat, s });
+  }
+  // «Для вас» не должно обрываться: если после отсева осталось меньше полутора десятков записей,
+  // добираем свежие записи остальных людей. Иначе человек видит одну-две записи, решает, что лента
+  // сломана, и уходит — хотя в «Все» лежит сотня постов.
+  if (scored.length < 15) {
+    const have = new Set(scored.map(x => (typeof x.ref === 'string' ? x.ref : x.ref.id)));
+    const extra = Object.values(db.posts).filter(x => x.ts <= t && visible(x.by, u) && !hide.has(x.by) && !have.has(x.id))
+      .sort((a, b) => b.ts - a.ts).slice(0, 15 - scored.length);
+    for (const x of extra) scored.push({ ref: x.id, by: x.by, s: 0.02 + 0.06 * noise(u.id + day + x.id) });      // в самый хвост: это подстраховка, а не рекомендация
   }
   // не больше двух записей каналов подряд: между ними — люди, если они есть
   const list = diversify(scored), out = [], wait = []; let run = 0;
@@ -164,7 +179,9 @@ H['feed.post'] = (c, p) => {
   if (!imp) perDay(u, 'post', 30, 'Слишком много записей за день. Оставьте что-нибудь на завтра.');
   const ts = imp && Number(p.ts) > 0 ? Math.min(now() + 31 * 864e5, Math.round(Number(p.ts))) : now();
   const x = { id: id(), by: u.id, ts, text, media, likes: {} }; db.posts[x.id] = x; order = null; save();
-  return view(x, u);
+  const rw = Number(p.ts) > 0 && imp ? 0 : reward().onPost(u, x);      // запись, опубликованную задним числом (импорт канала), не оплачиваем
+  const v = view(x, u); if (rw) v.reward = rw;
+  return v;
 };
 H['feed.promo'] = () => ({ price: PROMO.price, hours: PROMO.ms / 3600e3 });
 H['feed.promote'] = (c, p) => {
@@ -177,14 +194,20 @@ H['feed.del'] = (c, p) => {
   const x = post(p), u = me(c); need(x.by === u.id || isMod(u), 'Удалять можно только свои записи');
   delete db.posts[x.id]; order = null; for (const url of x.media || []) C.dropUpload(url); save();
 };
-H['feed.like'] = (c, p) => { const x = post(p); if (p.on === false) delete x.likes[c.uid]; else x.likes[c.uid] = 1; save(); return { likes: count(x.likes), liked: !!x.likes[c.uid] }; };
+H['feed.like'] = (c, p) => {
+  const x = post(p); if (p.on === false) delete x.likes[c.uid]; else x.likes[c.uid] = 1; save();
+  // Автору — небольшая награда за живой отклик: 3-й и 5-й лайк, один раз на рубеж (см. server/rewards.js).
+  if (p.on !== false && x.by !== c.uid) reward().onLikes(x.by, x, count(x.likes));
+  return { likes: count(x.likes), liked: !!x.likes[c.uid] };
+};
 H['feed.comments'] = (c, p) => { const x = post(p), u = me(c), list = (x.cm || []).filter(k => visible(k.by, u)).slice(-200); return { list, users: usersOf(list.map(k => k.by), c.uid) }; };
 H['feed.comment'] = (c, p) => {
   const x = post(p), u = me(c), text = str(p.text, 500).trim(); need(text, 'Пустой комментарий'); C.needVoice(u);
   need(visible(x.by, u), 'Автор закрыл для вас комментарии');
   perDay(u, 'postcm', 300, 'Слишком много комментариев за день');
   const k = { id: id(), by: u.id, text, ts: now() }; x.cm = x.cm || []; x.cm.push(k); if (x.cm.length > 500) x.cm.splice(0, x.cm.length - 500); save();
-  return { item: k, comments: x.cm.length, users: usersOf([u.id], c.uid) };
+  const rw = x.by !== u.id ? reward().onComment(u) : 0;      // за разговор под чужими записями, не за «+1» под своими
+  return { item: k, comments: x.cm.length, users: usersOf([u.id], c.uid), reward: rw || undefined };
 };
 H['feed.uncomment'] = (c, p) => {
   const x = post(p), u = me(c), k = (x.cm || []).find(q => q.id === str(p.cid, 32)); need(k, 'Комментарий не найден');
