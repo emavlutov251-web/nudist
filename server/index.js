@@ -89,6 +89,21 @@ const sessionOf = req => { const t = (req.headers.authorization || '').replace(/
 
 // ───── статика
 const gzCache = new Map();
+// Асинхронное сжатие статики. Уровень brotli пониже максимального: разница в размере около 3 %,
+// а времени уходит на порядок меньше и, главное, узел не замирает для других посетителей.
+const compressing = new Map();
+function compressStatic(file, enc, cb) {
+  const key = enc + file;
+  if (compressing.has(key)) return compressing.get(key).push(cb);
+  compressing.set(key, [cb]);
+  const done = (err, buf) => { for (const f of compressing.get(key) || []) { try { f(err, buf); } catch (e) { /* клиент уже ушёл */ } } compressing.delete(key); };
+  fs.readFile(file, (e, raw) => {
+    if (e) return done(e);
+    if (enc === 'br') zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, done);
+    else zlib.gzip(raw, { level: 6 }, done);
+  });
+}
+
 function serveStatic(req, res, rel) {
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^([/\\]?\.\.[/\\])+/, ''));
   if (!file.startsWith(PUBLIC)) return json(res, 403, { error: 'forbidden' });
@@ -109,13 +124,18 @@ function serveStatic(req, res, rel) {
     const inApp = /NudistAndroid/i.test(String(req.headers['user-agent'] || ''));
     const ae = inApp ? '' : (req.headers['accept-encoding'] || '');
     if (/^(html|js|css|json|svg|webmanifest)$/.test(ext) && /\b(br|gzip)\b/.test(ae)) {      // текст отдаём сжатым: brotli на треть меньше gzip
-      const enc = /\bbr\b/.test(ae) ? 'br' : 'gzip', k = enc + file + etag; let z = gzCache.get(k);
-      if (!z) {
-        const raw = fs.readFileSync(file);
-        z = enc === 'br' ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : zlib.gzipSync(raw, { level: 9 });
-        gzCache.set(k, z);
-      }
-      h['content-encoding'] = enc; h.vary = 'accept-encoding'; h['content-length'] = z.length; res.writeHead(200, h); return res.end(z);
+      const enc = /\bbr\b/.test(ae) ? 'br' : 'gzip', k = enc + file + etag;
+      const cached = gzCache.get(k);
+      const send = z => { h['content-encoding'] = enc; h.vary = 'accept-encoding'; h['content-length'] = z.length; res.writeHead(200, h); res.end(z); };
+      if (cached) return send(cached);
+      // Сжимаем в фоне, а не прямо здесь.
+      // Раньше стоял brotliCompressSync на максимальном качестве: сервер замирал на время сжатия
+      // и остальные запросы страницы (шрифты, скрипты) ждали в очереди. На телефоне это выглядело
+      // как «сайт думает полминуты». Теперь сжатие не блокирует ничего.
+      return void compressStatic(file, enc, (err, z) => {
+        if (err) { h['content-length'] = stt.size; res.writeHead(200, h); return fs.createReadStream(file).pipe(res); }      // не смогли — отдаём как есть
+        gzCache.set(k, z); send(z);
+      });
     }
     h['content-length'] = stt.size; res.writeHead(200, h); fs.createReadStream(file).pipe(res);
   });

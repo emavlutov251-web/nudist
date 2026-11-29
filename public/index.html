@@ -2,6 +2,9 @@
 <html lang="ru" data-theme="light" data-style="fluent">
 <head>
 <meta charset="utf-8">
+<link rel="modulepreload" href="/js/shared-bundle.js">
+<link rel="modulepreload" href="/js/boot-login.js">
+<link rel="preload" href="/fonts/golos-text-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Нудист — мессенджер, которому нечего скрывать</title>
 <meta name="description" content="Нудист: чаты, группы, каналы, серверы и звонки. С мемами, фиговыми листками и кнопкой «Прикрыться».">
@@ -22,39 +25,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="preload" href="/fonts/golos-text-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/base.css">
-<link rel="stylesheet" href="/css/app.css">
-<link rel="stylesheet" href="/css/extra.css">
-<link rel="stylesheet" href="/css/hub.css">
-<link rel="stylesheet" href="/css/fluent.css">
-<link rel="stylesheet" href="/css/soft.css">
-<link rel="stylesheet" href="/css/shop.css">
-<link rel="stylesheet" href="/css/tidy.css">
-<link rel="stylesheet" href="/css/polish.css">
-<link rel="stylesheet" href="/css/gamefull.css">
-<link rel="modulepreload" href="/js/app.js">
-<link rel="modulepreload" href="/js/appnative.js">
-<link rel="modulepreload" href="/js/back.js">
-<link rel="modulepreload" href="/js/chat.js">
-<link rel="modulepreload" href="/js/composer.js">
-<link rel="modulepreload" href="/js/fluent.js">
-<link rel="modulepreload" href="/js/fun.js">
-<link rel="modulepreload" href="/js/growth.js">
-<link rel="modulepreload" href="/js/guildui.js">
-<link rel="modulepreload" href="/js/icons.js">
-<link rel="modulepreload" href="/js/hub.js">
-<link rel="modulepreload" href="/js/hints.js">
-<link rel="modulepreload" href="/js/lib.js">
-<link rel="modulepreload" href="/js/media.js">
-<link rel="modulepreload" href="/js/panels.js">
-<link rel="modulepreload" href="/js/rtc.js">
-<link rel="modulepreload" href="/js/settings.js">
-<link rel="modulepreload" href="/js/sidebar.js">
-<link rel="modulepreload" href="/js/store.js">
-<link rel="modulepreload" href="/vendor/preact.js">
-<script src="/js/boot.js"></script>
-<script type="module" src="/js/app.js"></script>
+<link rel="preload" href="/fonts/unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/js/boot.js" async></script>
+<script type="module" src="/js/boot-login.js"></script>
+<link rel="stylesheet" href="/css/all.css">
+
 </head>
 <body>
 <div id="app"><div class="splash"><p>Снимаем лишнее…</p></div></div>

@@ -8,7 +8,6 @@
 //
 // Мост включается только в приложении (window.NudistApp.nav). В браузере файл ничего не делает.
 import { S, bump, on, local } from './lib.js';
-import { openHub } from './hub.js';
 import { openChat, closeChat } from './store.js';
 
 const app = () => (typeof window !== 'undefined' && window.NudistApp) || null;
@@ -74,8 +73,9 @@ function push() {
 export function navTap(where) {
   if (!S.me) return false;
   if (where === 'chats') { for (const m of S.modals) { S.modals = []; break; } if (S.ui.hub) S.ui.hub = null; closeChat(); bump(); return true; }
-  if (where === 'feed') { openHub('feed'); return true; }
-  if (where === 'hub') { openHub(); return true; }
+  // Хаб грузим в момент нажатия, а не при запуске приложения.
+  if (where === 'feed') { import('./hub.js').then(m => m.openHub('feed')); return true; }
+  if (where === 'hub') { import('./hub.js').then(m => m.openHub()); return true; }
   if (where === 'shop') { import('./shop.js').then(m => m.openShop()).catch(() => {}); return true; }
   if (where === 'profile') { import('./settings.js').then(m => m.openSettings('profile')).catch(() => {}); return true; }
   return false;

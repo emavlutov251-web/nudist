@@ -3,3 +3,5 @@ node_modules/
 # тестовый ключ подписи APK остаётся только у владельца
 android/nudist.keystore
 .env
+package-lock.json
+public/js/chunk/

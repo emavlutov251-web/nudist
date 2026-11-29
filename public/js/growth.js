@@ -1,6 +1,5 @@
 // Рост и удержание: приглашения друзей, «огонёк» серии переписки, одноразовые фото и видео, установка как приложения.
 import { chatInfo, html, useState, useEffect, S, bump, rpc, on, toast, Icon, Avatar, cx, openModal, closeModal, Modal, userName, copyText, local, Spinner, plural, fmtNum, Toggle, upload, download, fmtShort, promptDlg } from './lib.js';
-import { QR } from './panels.js';
 import { nativeApp, nativePush } from './store.js';
 
 // ───── приглашения
@@ -23,6 +22,13 @@ export const pendingUtm = () => { try { const u = JSON.parse(local.get('utm') ||
 export const clearUtm = () => local.set('utm', null);
 export const inviteLink = () => location.origin + '/?ref=' + ((S.me && S.me.username) || '');
 
+// QR-код рисует panels.js — подгружаем его только когда окно приглашений открыли.
+function QRlazy(props) {
+  const [M, setM] = useState(null);
+  useEffect(() => { import('./panels.js').then(m => setM(() => m.QR)).catch(() => {}); }, []);
+  return M ? html`<${M} ...${props} />` : null;
+}
+
 export function InviteFriends({ id }) {
   const [d, setD] = useState(null), me = S.me, link = inviteLink();
   useEffect(() => { rpc('ref.info').then(setD).catch(e => toast(e.message, 'err')); }, []);
@@ -35,7 +41,7 @@ export function InviteFriends({ id }) {
     <p class="hint">Личная ссылка строится на вашем username, а его пока нет. Задайте его в «Настройки → Профиль» и возвращайтесь.</p><//>`;
   return html`<${Modal} id=${id} title="Позвать друзей" icon="user-plus" footer=${html`<button class="btn ghost" onClick=${() => { copyText(link); toast('Ссылка скопирована'); }}><${Icon} n="copy" s=${16} /> Скопировать</button><button class="btn" onClick=${share}><${Icon} n="share-2" s=${16} /> Поделиться</button>`}>
     <div class="inv">
-      <div class="inv-qr"><${QR} text=${link} size=${148} /></div>
+      <div class="inv-qr"><${QRlazy} text=${link} size=${148} /></div>
       <div class="inv-m">
         <b>Ваша ссылка</b>
         <button class="inv-link mono" title="Скопировать" onClick=${() => { copyText(link); toast('Ссылка скопирована'); }}>${link.replace(/^https?:\/\//, '')}</button>
