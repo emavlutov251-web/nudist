@@ -1267,7 +1267,8 @@ html.native-nav .call { padding-bottom: calc(18px + var(--nav-pad)); }
 [data-style='fluent'] .menu { border: 1px solid var(--line); box-shadow: 0 8px 22px rgba(0, 0, 0, .26); padding: 4px 0; animation: fl-flyout .18s var(--ease); }
 [data-style='fluent'] .overlay { background: var(--overlay); }
 [data-style='fluent'] .toast { border-radius: 0; background: var(--noise), rgba(31, 31, 31, .86); color: #fff; -webkit-backdrop-filter: var(--acr-f2); backdrop-filter: var(--acr-f2); border: 1px solid rgba(255, 255, 255, .16); }
-[data-style='fluent'] .auth { background: none; } [data-style='fluent'] .auth-brand { background: var(--noise), var(--acr-rail); -webkit-backdrop-filter: var(--acr-f); backdrop-filter: var(--acr-f); }
+[data-style='fluent'] .auth { background: none; }
+[data-style='fluent'] .auth-brand { background: var(--noise), var(--acr-rail); -webkit-backdrop-filter: var(--acr-f); backdrop-filter: var(--acr-f); }
 [data-style='fluent'] .auth-brand::after { display: none; }
 @keyframes fl-dialog { from { opacity: 0; transform: scale(1.06); } }
 @keyframes fl-flyout { from { opacity: 0; transform: translateY(-10px); } }
@@ -1991,3 +1992,10 @@ html.native-nav .rtc, html.native-nav .call { padding-bottom: var(--nav-pad); }
 @supports (padding: env(safe-area-inset-left)) {
   .miniapp.gamefull { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 }
+
+/* Экран входа: цвет надписи и текста берём от --rail-ink, а панель под ними — от --rail.
+   В теме soft --rail белый; раньше надпись «НУДИСТ» и слоган были светло-зелёными из базовой
+   палитры и полностью пропадали на белом. Теперь цвет всегда следует за фоном своей темы. */
+.auth-brand { color: var(--rail-ink); }
+.auth-brand .wordmark { color: var(--rail-ink); }
+.auth-brand .slogan, .auth-brand .auth-points { color: var(--rail-ink); opacity: .82; }
