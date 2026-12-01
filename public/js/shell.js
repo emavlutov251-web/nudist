@@ -1,4 +1,4 @@
-import { html, render, useState, useEffect, useRef, S, bump, useStore, rpc, call, toast, Icon, Logo, cx, closeMenu, closeModal, confirmDlg, local, openModal, userName, applyTheme, boot, login, logout, openChat, closeChat, onReady, accounts, switchAccount, openUser, BossScreen, funKeys, DAILY_FACTS, pendingRef, clearRef } from './shared.js';
+import { html, render, useState, useEffect, useRef, S, bump, useStore, rpc, call, toast, Icon, Logo, PolicyGate, cx, closeMenu, closeModal, confirmDlg, local, openModal, userName, applyTheme, boot, login, logout, openChat, closeChat, onReady, onBump, accounts, switchAccount, openUser, BossScreen, funKeys, DAILY_FACTS, pendingRef, clearRef } from './shared.js';
 // Каркас приложения после входа: чаты, хаб, звонки, меню, горячие клавиши, ссылки-маршруты.
 // Вынесен из app.js целиком: раньше вся эта тяжесть скачивалась и разбиралась ДО экрана входа,
 // и на мобильном интернете человек 13 секунд видел заставку вместо формы. Теперь файл приезжает,
@@ -15,8 +15,10 @@ import { Dock, foldDock } from './dock.js';
 import { SnowFx } from './events.js';
 
 import { appEntryHints } from './hints.js';
+import { connect, live } from './lib.js';
+// Признак «каркас уже загрузился в этой вкладке». Форма входа проверяет его, прежде чем открывать
+// соединение: если каркас пришёл, токен и socket ведёт он, а не она.
 import { StartCards } from './growth.js';
-import { PolicyGate } from './app.js';      // общий экран согласия с политикой
 import { hashFromHistory } from './back.js';     // общий экран согласия с политикой
 
 // ═════ Каркас ═════
@@ -160,11 +162,37 @@ onReady(first => { handleHash(first); appEntryHints(); });
 window.addEventListener('hashchange', () => S.ready && !hashFromHistory() && handleHash(false));
 
 // Точка подключения: app.js зовёт это, когда человек уже вошёл.
+// Локальное состояние этой копии общего слоя: вошли ли мы уже (нужно, чтобы не открыть соединение дважды).
+let entered = false;
+
 export function mountApp() {
+  // Первый раз каркас пришёл в мир формы входа (там boot() не вызывался). Добиваем вход здесь:
+  // подтверждаем, что пришли, и открываем ЕДИНСТВЕННОЕ соединение — то, которое будет жить.
+  // Вошли (или сменили аккаунт) — открываем соединение, если его ещё нет. Одно на вкладку.
+  if (!S.ready && S.token && !live()) connect();
+  if (!entered) {
+    entered = true;
+    S.token = S.token || local.get('token') || null;      // форму входа могли закрыть, не записав токен в общий слой
+    // Соединение открывает форма входа (после входа у себя она не подключалась специально для этого):
+    // здесь второе не нужно. Если его почему-то нет — пусть откроет connect(), он сам следит,
+    // чтобы в вкладке было одно соединение.
+    if (S.token && !live()) connect();
+  }
   applyTheme();
   // Рисуем в отдельный контейнер: если рисовать в тот же #app, из которого нас позвали,
   // Preact стирает форму входа вместе с компонентом, который вызвал mountApp, — и на экране
   // навсегда остаётся заставка.
+  // Вышли из аккаунта — возвращаем форму входа. Каркас живёт в отдельном контейнере (#app-main), а форма
+  // входа — в исходном #app, который мы спрятали при монтировании. Без обратного хода после выхода
+  // оставался вечный «Снимаем лишнее…»: каркасу рисовать нечего (токена и пользователя нет), а форма
+  // входа так и лежала скрытой под ним.
+  onBump(() => {
+    if (!entered || S.token) return;
+    const h = document.getElementById('app-main');
+    if (h) { render(null, h); h.remove(); }
+    const old = document.getElementById('app');
+    if (old) old.style.display = '';
+  });
   let host = document.getElementById('app-main');
   if (!host) {
     host = document.createElement('div');

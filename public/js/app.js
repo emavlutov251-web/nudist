@@ -1,4 +1,10 @@
-import { html, render, useState, useEffect, useRef, S, bump, useStore, http, rpc, toast, Icon, Logo, cx, local, applyTheme, Spinner, download, copyText, boot, login, logout, openChat, closeChat, onReady, accounts, switchAccount, openUser, takeRef, pendingRef, clearRef, pendingUtm, clearUtm, offerSiteUpdate } from './shared.js';
+import { html, render, useState, useEffect, useRef, S, bump, useStore, http, rpc, toast, Icon, Logo, cx, local, applyTheme, Spinner, download, copyText, boot, resume, login, logout, openChat, closeChat, onReady, accounts, switchAccount, openUser, takeRef, pendingRef, clearRef, pendingUtm, clearUtm, offerSiteUpdate } from './shared.js';
+// Токен держим у себя, а не в window: иначе снаружи корня он оказывается необъявленной глобальной
+// переменной (корень собран как модуль, где `window` — только сужение) и ломает вход.
+Object.defineProperty(window, '__loginWorld', { value: true, configurable: true });
+// Если человек уже входил, вспоминаем токен СРАЗУ, до первой отрисовки: иначе первый кадр — форма
+// входа, и ждать перерисовки (она на requestAnimationFrame, а в фоновой вкладке может не прийти) нельзя.
+resume();
 takeRef();      // запомнить, кто позвал, если человек пришёл по ссылке-приглашению
 
 // Офлайн-кеш оболочки: со второго захода приложение открывается с диска. Вышла новая версия — докачается в фоне и предложит обновиться.
@@ -20,24 +26,10 @@ function swSetup() {
 if (document.readyState === 'complete') swSetup(); else addEventListener('load', swSetup);
 
 // ═════ Политика конфиденциальности ═════
-// Полный текст — отдельная страница /privacy. Показываем её во фрейме поверх приложения: так она открывается и в APK, и не сбрасывает форму регистрации.
-function PolicyView({ onClose }) {
-  useEffect(() => { const k = e => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }; addEventListener('keydown', k, true); return () => removeEventListener('keydown', k, true); }, []);
-  return html`<div class="pview" role="dialog" aria-modal="true" aria-label="Политика конфиденциальности"><header><b>Политика конфиденциальности</b><button type="button" class="ib" onClick=${onClose} aria-label="Закрыть"><${Icon} n="x" /></button></header><iframe src="/privacy" title="Политика конфиденциальности"></iframe></div>`;
-}
-// Пока человек не принял действующую редакцию политики, дальше этого экрана приложение не пускает.
-export function PolicyGate() {
-  const [full, setFull] = useState(false), [busy, setBusy] = useState(false);
-  const accept = async () => { setBusy(true); try { await rpc('me.policy', { v: S.me.policyNeed }); } catch (e) { toast(e.message, 'err'); } setBusy(false); };
-  return html`<div class="pgate"><section class="card" role="dialog" aria-modal="true" aria-labelledby="pgate-t">
-    <${Logo} s=${56} /><h2 id="pgate-t">Политика конфиденциальности</h2>
-    <p class="dim">${S.me.policy ? 'Политика обновилась. Чтобы продолжить, примите новую редакцию.' : 'Прежде чем продолжить, посмотрите, как «Нудист» обращается с вашими данными.'}</p>
-    <ul><li>Для аккаунта нужны только username и пароль. Телефон, город и дата рождения — по желанию.</li><li>Год рождения и возраст другим не показываются: в профиле виден только день и месяц.</li><li>Обычные чаты хранятся на сервере, секретные зашифрованы от всех, включая нас.</li><li>Данные не продаются, рекламы нет. Аккаунт можно удалить в настройках.</li></ul>
-    <button type="button" class="btn ghost wide" onClick=${() => setFull(true)}><${Icon} n="file-text" s=${16} /> Читать полностью</button>
-    <button type="button" class="btn big wide" disabled=${busy} onClick=${accept}>${busy ? 'Секунду…' : 'Принимаю'}</button>
-    <button type="button" class="link" onClick=${() => logout()}>Не согласен — выйти из аккаунта</button>
-  </section>${full && html`<${PolicyView} onClose=${() => setFull(false)} />`}</div>`;
-}
+// Сами экраны живут в policy.js, чтобы каркас (shell.js) мог их взять, не импортируя точку входа
+// app.js. Импорт точки входа поднимал вторую копию приложения: второй render, второй boot(),
+// второе WebSocket-соединение — и два экрана согласия друг на друге.
+export { PolicyGate, PolicyView } from './policy.js';
 
 // ═════ Сброс пароля по ссылке от администрации: /#reset=КЛЮЧ ═════
 // Ключ сразу убираем из адресной строки, чтобы он не остался в истории браузера и на снимках экрана.
@@ -237,4 +229,8 @@ function Root() {
 applyTheme();
 render(html`<${Root} />`, document.getElementById('app'));
 if (window.__boot) window.__boot.ok();
-boot();
+// В собранной копии (boot-login.js) соединение НЕ открываем: она — форма входа. Пока человек не вошёл,
+// ему нечего получать; после входа каркас (shell.js) приходит в неё и делает то, что раньше делал boot():
+// передаёт токен, подтверждает вход и только тогда открывает одно-единственное соединение.
+// В исходном приложении (window.__loginWorld нет) поведение прежнее: сразу boot().
+if (!window.__loginWorld) boot();      // в мире формы входа соединение откроет каркас, после входа
