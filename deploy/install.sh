@@ -169,13 +169,36 @@ WantedBy=timers.target
 U
 
 say "https (Caddy)"
+# Имя сертификата на диске: Caddy складывает их в /var/lib/caddy/.local/share/caddy/certificates/<издатель>/<домен>/.
+# По этому отпечатку приложение на телефоне закрепляет ключ сервера (Pinning.java): закрепляется КЛЮЧ,
+# а не сертификат, поэтому автопродление раз в 60–90 дней ничего не ломает.
 cat > /etc/caddy/Caddyfile <<CADDY
-# Создано deploy/install.sh. Сертификат Caddy получает и продлевает сам.
+# Создано deploy/install.sh. Сертификат Caddy получает и продлевает сам (Let's Encrypt / ZeroSSL).
 $DOMAIN {
+	# Только современный TLS: старые версии протокола и слабые шифры не нужны, все клиенты — свежие.
+	tls {
+		protocols tls1.2 tls1.3
+	}
 	reverse_proxy 127.0.0.1:3000
 }
 CADDY
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || { echo "Caddyfile не прошёл проверку:"; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; exit 1; }
+
+say "Отпечаток ключа сервера (для приложения)"
+# Нужен, если вы закрепляете ключ вручную (резервный отпечаток при переезде). Сам Caddy его не хранит
+# открытым файлом, поэтому печатаем то, что отдаёт живой сервер.
+sleep 2
+KEY_PRINT="$(echo | timeout 8 openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" 2>/dev/null \
+  | openssl x509 -pubkey -noout 2>/dev/null \
+  | openssl pkey -pubin -outform DER 2>/dev/null \
+  | openssl dgst -sha256 -binary 2>/dev/null | base64)"
+if [ -n "$KEY_PRINT" ]; then
+  echo "  ключ сервера (SHA-256, base64): $KEY_PRINT"
+  echo "  журнал: echo \"$KEY_PRINT\" >> /var/log/nudist-keyprint.log"
+  { echo "# $(date -u +%FT%TZ) $DOMAIN"; echo "$KEY_PRINT"; } >> /var/log/nudist-keyprint.log 2>/dev/null || true
+else
+  warn "Не удалось прочитать ключ сервера (сертификат ещё выдаётся?). Повторите: bash deploy/install.sh --keyprint"
+fi
 
 say "TURN для звонков (coturn)"
 # В облаке у машины обычно внутренний адрес, а внешний «приклеен» снаружи. Тогда coturn нужно знать оба,

@@ -48,8 +48,13 @@ export function secretIssue(chat) {
 // На сервер уходит только шифротекст, пароль не покидает устройство. Поэтому копию можно хранить на сервере,
 // не отдавая ему переписку. Восстановление — на новом устройстве или после переустановки: тот же пароль,
 // тот же шифротекст, ключ снова у вас.
-const BAK_KDF = { name: 'PBKDF2', salt: null, iterations: 150000, hash: 'SHA-256' };
 const PASSWORD_MIN = 8;
+// PBKDF2: 600 000 кругов — рекомендация OWASP 2023 для PBKDF2-SHA-256. На телефоне это доли секунды
+// (копию делают один раз), а подбирать пароль по украденной копии в 4 раза дороже, чем при 150 000.
+// Версия — в самой строке копии (v2), чтобы старые копии продолжали открываться: 150 000 кругов навсегда
+// остаются в v1, иначе люди потеряли бы уже сохранённые копии.
+const BAK_KDF = { salt: null, hash: 'SHA-256' };
+const BAK_ITER = { v1: 150000, v2: 600000 };
 
 /** Зашифровать ключ паролем. Возвращает строку v1:<соль>:<шифротекст> — её и хранит сервер. */
 export async function backupSeal(chat, password) {
@@ -60,10 +65,13 @@ export async function backupSeal(chat, password) {
   if (!my || !mine || mine.x !== my.pub.x) throw new Error('Ключ этого чата хранится на другом устройстве — копировать нечего');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-  const key = await subtle.deriveKey({ ...BAK_KDF, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const key = await subtle.deriveKey({ ...BAK_KDF, iterations: BAK_ITER.v2, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify({ priv: my.priv, pub: my.pub })));
-  return 'v1:' + b64(salt) + ':' + b64(new Uint8Array([...iv, ...new Uint8Array(ct)]));
+  // AAD (дополнительные данные, не шифруются, но проверяются): «кто» и «какой чат». Копию нельзя будет
+  // переставить в другой чат или подсунуть другому человеку — расшифровка не пройдёт проверку GCM.
+  const aad = new TextEncoder().encode('nudist-bak|' + S.me.id + '|' + chat.id);
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(JSON.stringify({ priv: my.priv, pub: my.pub })));
+  return 'v2:' + b64(salt) + ':' + b64(new Uint8Array([...iv, ...new Uint8Array(ct)]));
 }
 
 /** Расшифровать копию паролем и положить ключ на это устройство. */
@@ -71,15 +79,17 @@ export async function backupOpen(chat, password, blob) {
   if (!subtle) throw new Error('Этот браузер не умеет шифровать');
   if (!blob || !password) throw new Error('Нужны копия и пароль');
   const p = String(blob).split(':');
-  if (p.length !== 3 || p[0] !== 'v1') throw new Error('Копия повреждена');
+  if (p.length !== 3 || !BAK_ITER[p[0]]) throw new Error('Копия повреждена');
   const salt = unb64(p[1]), all = unb64(p[2]);
   if (all.length < 13) throw new Error('Копия повреждена');
   const iv = all.slice(0, 12), ct = all.slice(12);
   const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-  const key = await subtle.deriveKey({ ...BAK_KDF, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const key = await subtle.deriveKey({ ...BAK_KDF, iterations: BAK_ITER[p[0]], salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  // Копии v2 привязаны к человеку и чату (AAD); в старых v1 этой привязки не было.
+  const aad = p[0] === 'v1' ? undefined : new TextEncoder().encode('nudist-bak|' + S.me.id + '|' + chat.id);
   let obj;
-  try { obj = JSON.parse(new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv }, key, ct))); }
-  catch (e) { throw new Error('Пароль не подошёл'); }
+  try { obj = JSON.parse(new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, ct))); }
+  catch (e) { throw new Error('Пароль не подошёл или копия от другого чата'); }
   if (!obj || !obj.priv || !obj.pub || !obj.pub.x) throw new Error('В копии нет ключа');
   local.set('ecdh.' + S.me.id, { priv: obj.priv, pub: obj.pub });
   keyCache.clear();
@@ -98,12 +108,53 @@ async function decryptMsg(chat, m) {
   catch (e) { m.text = '🔒 Не удалось расшифровать: ключ этого чата на другом устройстве'; m.bad = true; m.dec = true; }
   return m;
 }
+// Код безопасности: SHA-256 от двух открытых ключей чата. Порядок ключей сортируется, поэтому у обоих
+// собеседников код одинаковый, а подменить ключ незаметно нельзя: с новым ключом код станет другим.
+//
+// Отдаём три вида одного и того же отпечатка:
+//   full — все 64 hex-символа: именно его кодирует QR и с ним сверяются по QR (раньше QR нёс лишь 20
+//          символов — «короткий хэш», который проще подделать, и он был короче самого отпечатка);
+//   hex  — тот же отпечаток группами по 5 для ручного сравнения (fallback, когда камеры нет);
+//   emoji — 6 эмодзи из первых байтов: быстро продиктовать голосом.
 export async function safetyCode(chat) {
   const xs = Object.values(chat.keys || {}).map(k => k.x + k.y).sort().join('|');
   const h = new Uint8Array(await subtle.digest('SHA-256', new TextEncoder().encode(xs)));
   const E = ['🍃', '🌞', '🏖', '🌊', '🐚', '🦀', '🍉', '🧴', '🩴', '⛱', '🐬', '🥥', '🍹', '🕶', '🪁', '🦩'];
-  return { emoji: [...h.slice(0, 6)].map(b => E[b % 16]).join(' '), hex: [...h.slice(6, 16)].map(b => b.toString(16).padStart(2, '0')).join('').replace(/(.{5})/g, '$1 ').trim() };
+  const full = [...h].map(b => b.toString(16).padStart(2, '0')).join('');
+  return {
+    full,
+    emoji: [...h.slice(0, 6)].map(b => E[b % 16]).join(' '),
+    hex: [...h.slice(6, 16)].map(b => b.toString(16).padStart(2, '0')).join('').replace(/(.{5})/g, '$1 ').trim(),
+  };
 }
+
+// ───── «Проверено» для секретного чата. Запоминается на этом устройстве и только для конкретной пары
+// ключей: если ключ сменился (собеседник переустановил приложение или зашёл с другого устройства),
+// отметка гаснет сама — человек видит честное «ключ изменился», а не ложное «проверено».
+export const keysPrint = chat => JSON.stringify(Object.values((chat && chat.keys) || {}).map(k => (k && k.x || '') + (k && k.y || '')).sort());
+
+export function isVerified(chat) {
+  if (!chat || chat.type !== 'secret' || !S.me) return false;
+  const rec = local.get('verified.' + S.me.id + '.' + chat.id);
+  return !!rec && rec.keys === keysPrint(chat) && rec.at > 0;
+}
+
+export function verifiedAt(chat) {
+  if (!isVerified(chat)) return 0;
+  const rec = local.get('verified.' + S.me.id + '.' + chat.id);
+  return (rec && rec.at) || 0;
+}
+
+export function markVerified(chat, how) {
+  if (!chat || chat.type !== 'secret' || !S.me) return;
+  local.set('verified.' + S.me.id + '.' + chat.id, { keys: keysPrint(chat), how: how || 'qr', at: Date.now() });
+}
+
+export function unmarkVerified(chat) {
+  if (!chat || !S.me) return;
+  local.set('verified.' + S.me.id + '.' + chat.id, null);
+}
+
 export async function encryptFile(blob) {
   const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']), iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, await blob.arrayBuffer());

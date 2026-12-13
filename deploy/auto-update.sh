@@ -19,9 +19,25 @@ NEW=\$(git rev-parse FETCH_HEAD); OLD=\$(cat "\$APP/.rev" 2>/dev/null || true)
 [ "\$NEW" = "\$OLD" ] && exit 0
 git reset -q --hard FETCH_HEAD
 for f in server/*.js; do node --check "\$f"; done
-rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude releases ./ "\$APP"/
+# Точка возврата: помним, что было до обновления. Если служба не поднялась — сами откатываемся,
+# иначе сервер молча лежит, пока кто-нибудь не посмотрит журнал.
+PREV=\$(cat "\$APP/.rev-prev" 2>/dev/null || true)
+[ -n "\$OLD" ] && echo "\$OLD" > "\$APP/.rev-prev"
+rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude .rev-prev --exclude releases ./ "\$APP"/
 echo "\$NEW" > "\$APP/.rev"; chown -R root:root "\$APP"; chmod -R a+rX "\$APP"
 systemctl restart nudist
+# Ждём, пока сервер ответит (до 30 с), и только тогда считаем обновление удавшимся.
+OK=""
+for i in \$(seq 1 30); do curl -fsS --max-time 2 http://127.0.0.1:3000/api/health >/dev/null 2>&1 && { OK=1; break; }; sleep 1; done
+if [ -z "\$OK" ] && [ -n "\$OLD" ]; then
+  logger -t nudist-update "обновление до \$NEW не поднялось — возвращаю \$OLD"
+  git reset -q --hard "\$OLD" || true
+  rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude .rev-prev --exclude releases ./ "\$APP"/ || true
+  echo "\$OLD" > "\$APP/.rev"
+  systemctl restart nudist
+  logger -t nudist-update "откат на \$OLD выполнен"
+  exit 1
+fi
 logger -t nudist-update "обновлено до \$NEW"
 U
 chmod 755 /usr/local/bin/nudist-update

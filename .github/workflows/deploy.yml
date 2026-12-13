@@ -42,6 +42,20 @@ jobs:
         run: node scripts/mechanics-test.js
       - name: «Редакция сообщества» (план постов по календарю)
         run: node scripts/community-test.js
+      - name: Разметка сообщений против XSS и целостность приложения для Android
+        run: |
+          node scripts/xss-test.js
+          node scripts/android-check.js
+      - name: Защита рукопожатия WebSocket (чужой сайт, одноразовый тикет)
+        run: node scripts/ws-security-test.js
+      - name: Отложенные сообщения и ответы-цитаты
+        run: |
+          node scripts/schedule-test.js
+          node scripts/reply-test.js
+      - name: Секретные чаты (E2EE) и копия ключа под паролем
+        run: node scripts/e2ee-test.js
+      - name: Старая база открывается новым кодом (миграция)
+        run: node scripts/migration-test.js
       - name: Docker-образ собирается и запускается
         run: |
           docker build -t nudist:ci .

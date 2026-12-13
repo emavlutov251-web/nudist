@@ -401,3 +401,8 @@ html.native-nav .call { padding-bottom: calc(18px + var(--nav-pad)); }
 .rv-ytwrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 14px; overflow: hidden; }
 .rv-ytwrap > div { position: absolute; inset: 0; }
 .rv-ytwrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+.sf-ok { margin-left: auto; font-size: 12px; font-weight: 600; color: #2BB36A; }
+.qr-scan { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.qr-scan video { width: 100%; max-width: 280px; border-radius: 12px; background: #000; aspect-ratio: 1; object-fit: cover; }
+.safety .kb-row { display: flex; flex-wrap: wrap; gap: 8px; }

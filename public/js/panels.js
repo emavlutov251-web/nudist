@@ -1,6 +1,6 @@
 // Панель информации, профили, создание чатов, контакты, листики, папки и прочие диалоги.
 import { html, useState, useEffect, useRef, useMemo, Nm, S, bump, rpc, call, toast, Icon, Avatar, ChatAvatar, Badges, UserLabel, userLabel, LABEL_COLORS, cx, showMenu, openModal, closeModal, Modal, chatInfo, msgPreview, fmtFull, fmtShort, fmtDur, fmtNum, fmtSize, userName, lastSeen, copyText, download, confirmDlg, promptDlg, addUsers, Empty, Spinner, plural, TTL_OPTS, ttlLabel, isMuted, setSetting, debounce, Toggle, Tabs, uploadAvatar, esc } from './lib.js';
-import { openChat, openUser, safetyCode, e2eeAvailable, ensureKey, backupSeal, backupOpen } from './store.js';
+import { openChat, openUser, safetyCode, e2eeAvailable, ensureKey, backupSeal, backupOpen, isVerified, verifiedAt, markVerified, unmarkVerified } from './store.js';
 import { NOTIF_SOUNDS, sfx, confetti } from './fun.js';
 import { PayBlock } from './pay.js';
 import { openShop } from './shop.js';
@@ -417,10 +417,92 @@ function Members({ chat }) {
     ${!d ? html`<${Spinner} />` : d.members.map(m => html`<button class="ci" onClick=${act(m)} onContextMenu=${act(m)}><${Avatar} u=${m.user} src=${m.user.avatar} name=${userName(m.user)} color=${m.user.color} s=${36} online=${m.user.online && !m.user.bot} /><span class="ci-m"><span class="ci-t"><b>${userName(m.user)}</b><${Badges} list=${m.user.badges} s=${13} />${(m.title || ROLE[m.role]) && html`<i class="tagx">${m.title || ROLE[m.role]}</i>`}${m.muted > Date.now() && html`<i class="tagx mute">мут</i>`}</span><span class="ci-p"><span>${m.pending ? 'проходит проверку листком' : lastSeen(m.user)}</span></span></span></button>`)}
     ${d && d.banned && d.banned.length > 0 && html`<h5>Забанены · ${d.banned.length}</h5>${d.banned.map(u => html`<div class="row-item"><${Avatar} u=${u} src=${u.avatar} name=${userName(u)} color=${u.color} s=${30} /><div class="ri-m"><b>${userName(u)}</b></div><button class="btn sm ghost" onClick=${async () => { await call('chat.unban', { id: chat.id, user: u.id }); toast(`${userName(u)} разбанен: может вернуться по ссылке или приглашению`); load(q); }}>Разбанить</button></div>`)}`}</div>`;
 }
+const SAFETY_PREFIX = 'nudist-safety:';
+
+/**
+ * Код безопасности: полный отпечаток двух ключей, QR и сверка камерой (по нажатию — разрешение только тогда).
+ * QR несёт ВЕСЬ отпечаток (64 hex-символа), а не первые 20, как раньше: короткий хэш легче подделать.
+ * Эмодзи и цифры остаются: их можно продиктовать голосом, когда камеры нет ни у одного из собеседников.
+ */
 function SafetyCode({ chat }) {
-  const [c, setC] = useState(null); useEffect(() => { safetyCode(chat).then(setC).catch(() => {}); }, [chat.id]);
+  const [c, setC] = useState(null);
+  const [scan, setScan] = useState(null);          // { text, error }
+  const [ok, setOk] = useState(() => isVerified(chat));
+  useEffect(() => { safetyCode(chat).then(setC).catch(() => {}); setOk(isVerified(chat)); }, [chat.id, chat.keys && Object.keys(chat.keys).length]);
+
+  useEffect(() => {      // смена ключа гасит «проверено» — отметка хранится вместе с отпечатком пары ключей
+    if (!ok && scan && scan.text) setScan({ ...scan, error: 'Ключ чата изменился после проверки — сверьте код заново' });
+  }, [chat.id]);
+
+  const verify = what => {
+    markVerified(chat, what);
+    setOk(true);
+    setScan(null);
+    toast('Чат отмечен как проверенный');
+  };
+
+  const onDecoded = text => {
+    if (!text || !text.startsWith(SAFETY_PREFIX)) { setScan({ text: '', error: 'Это не код Нудиста' }); return; }
+    const got = text.slice(SAFETY_PREFIX.length).toLowerCase().replace(/[^0-9a-f]/g, '');
+    if (!c) return;
+    if (got === c.full) verify('qr');
+    else setScan({ text: got, error: 'Код не совпал' });
+  };
+
   if (!c) return null;
-  return html`<div class="safety"><h5><${Icon} n="shield-check" s=${15} /> Код безопасности</h5><div class="sf-e">${c.emoji}</div><code class="mono">${c.hex}</code><div class="qr-box sm"><${QR} text=${'nudist-safety:' + c.hex.replace(/ /g, '')} size=${120} /></div><p class="hint">Сравните эмодзи и цифры с собеседником — лично или по звонку. Совпали — значит, между вами никого нет. Даже нас.</p></div>`;
+  return html`<div class="safety">
+    <h5><${Icon} n="shield-check" s=${15} /> Код безопасности ${ok && html`<span class="sf-ok">проверено ${verifiedAt(chat) ? new Date(verifiedAt(chat)).toLocaleDateString('ru-RU') : ''}</span>`}</h5>
+    <div class="sf-e">${c.emoji}</div>
+    <code class="mono">${c.hex}</code>
+    <div class="qr-box sm"><${QR} text=${SAFETY_PREFIX + c.full} size=${132} /></div>
+    <p class="hint">Наведите камеру на QR собеседника — он несёт весь отпечаток целиком. Или сравните эмодзи и цифры лично, по звонку: совпали — между вами никого нет, даже нас.</p>
+    <div class="kb-row">
+      ${!scan && html`<button class="btn sm ghost" onClick=${() => setScan({ text: '' })}><${Icon} n="camera" s=${15} /> Сканировать QR</button>`}
+      ${!ok && html`<button class="btn sm ghost" onClick=${() => verify('manual')}>Сверили вручную — отметить</button>`}
+      ${ok && html`<button class="btn sm ghost" onClick=${() => { unmarkVerified(chat); setOk(false); }}>Снять отметку</button>`}
+    </div>
+    ${scan && html`<${QrScanner} onDecoded=${onDecoded} onClose=${() => setScan(null)} error=${scan.error} />`}
+  </div>`;
+}
+
+/**
+ * Сканер QR на встроенной в браузер BarcodeDetector (Chrome/Android WebView умеют из коробки).
+ * Камеру просим только здесь и только по нажатию; поток гасим сразу после первого чтения — камера
+ * не работает в фоне. Нет BarcodeDetector — честно говорим и оставляем ручное сравнение.
+ */
+function QrScanner({ onDecoded, onClose, error }) {
+  const video = useRef(null);
+  const [why, setWhy] = useState(error || '');
+  useEffect(() => {
+    let stream = null, stop = null, done = false;
+    (async () => {
+      if (!window.BarcodeDetector) { setWhy('Этот браузер не умеет читать QR. Сравните код вручную.'); return; }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => {}); }
+        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+        stop = setInterval(async () => {
+          if (done || !video.current) return;
+          try {
+            const codes = await det.detect(video.current);
+            if (codes && codes.length && codes[0].rawValue) { done = true; onDecoded(String(codes[0].rawValue)); }
+          } catch (e) { /* кадр не разобрался — пробуем следующий */ }
+        }, 350);
+      } catch (e) {
+        setWhy(e && e.name === 'NotAllowedError' ? 'Камера закрыта. Разрешите её в настройках или сравните код вручную.' : 'Камера недоступна. Сравните код вручную.');
+      }
+    })();
+    return () => {
+      if (stop) clearInterval(stop);
+      if (stream) stream.getTracks().forEach(t => t.stop());      // камера гаснет сразу, а не «когда-нибудь»
+      done = true;
+    };
+  }, []);
+  return html`<div class="qr-scan">
+    <video ref=${video} muted playsinline></video>
+    ${why && html`<p class="hint">${why}</p>`}
+    <button class="btn sm ghost" onClick=${onClose}>Закрыть камеру</button>
+  </div>`;
 }
 // Обычный чат честно называет себя обычным: хранится на сервере, сквозного шифрования нет. Строка в панели информации, без окон поверх.
 function PlainInfo({ id, chat }) {

@@ -156,6 +156,20 @@ final class Secure {
         } catch (Throwable e) { /* пусть будет как было */ }
     }
 
+    /** Совпадают ли два отпечатка (оба в base64). */
+    static boolean samePin(String a, String b) {
+        if (a == null || b == null) return false;
+        try {
+            byte[] x = Base64.getDecoder().decode(a), y = Base64.getDecoder().decode(b);
+            if (x.length != y.length) return false;
+            int diff = 0;
+            for (int i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+            return diff == 0;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /** Проверка «это тот же сертификат?» для отпечатка в base64. */
     static boolean samePin(String b64, java.security.cert.X509Certificate cert) {
         if (b64 == null || cert == null) return true;      // нечего сверять — обычная проверка TLS

@@ -54,7 +54,13 @@ jobs:
       - name: Восстановить ключ подписи
         env:
           KEY_B64: ${{ secrets.NUDIST_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.NUDIST_KEYSTORE_PASS }}
         run: |
+          # Имена секретов именно такие. Если заданы ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD
+          # (как в некоторых инструкциях по Android), эта сборка их не увидит — поэтому говорим прямо,
+          # какие два секрета нужны репозиторию, вместо «не расшифровалось».
+          [ -n "$KEY_B64" ] || { echo "::error::В секретах репозитория нет NUDIST_KEYSTORE_B64 (не ANDROID_KEYSTORE_BASE64!). Нужны ровно два секрета: NUDIST_KEYSTORE_B64 — файл nudist.keystore в base64, NUDIST_KEYSTORE_PASS — его пароль."; exit 1; }
+          [ -n "$KS_PASS" ] || { echo "::error::В секретах репозитория нет NUDIST_KEYSTORE_PASS (не ANDROID_KEYSTORE_PASSWORD!)."; exit 1; }
           cd android
           [ -n "$KEY_B64" ] || { echo "::error::В секретах нет NUDIST_KEYSTORE_B64 — сборка была бы подписана чужим ключом"; exit 1; }
           echo "$KEY_B64" | base64 -d > nudist.keystore

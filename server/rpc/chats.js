@@ -44,7 +44,7 @@ out['secret.backup'] = (c, p) => {
   need(ch.type === 'secret', 'Копия ключа бывает только у секретного чата');
   need(ch.members && ch.members[c.uid], 'Чат не ваш');
   need(p.blob && typeof p.blob === 'string' && p.blob.length <= 8000, 'Некорректная копия ключа');
-  need(/^v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(p.blob), 'Некорректная копия ключа');
+  need(/^v[12]:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(p.blob), 'Некорректная копия ключа');      // v1 — старые копии, v2 — с PBKDF2 600 000 и AAD
   ch.bak = ch.bak || {};
   ch.bak[c.uid] = { blob: p.blob, at: now() };
   save();
