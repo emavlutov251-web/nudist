@@ -597,7 +597,7 @@ public class MainActivity extends Activity {
                 allowed = ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).areNotificationsEnabled();
                 battery = ((PowerManager) getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName());
             } catch (Throwable e) { /* считаем, что всё разрешено */ }
-            return "{\"version\":" + APP_VERSION + ",\"allowed\":" + allowed + ",\"battery\":" + battery + ",\"on\":" + (prefs.getString(PushService.K_TOKEN, null) != null) + "}";
+            return "{\"version\":" + APP_VERSION + ",\"allowed\":" + allowed + ",\"battery\":" + battery + ",\"on\":" + (Secure.token(MainActivity.this) != null) + "}";
         }
 
         @JavascriptInterface
@@ -784,12 +784,24 @@ public class MainActivity extends Activity {
                             String token = o.optString("t", "");
                             if (!server.equals(prefs.getString("server", null))) return;
                             if (o.optBoolean("off", false) || token.length() < 8 || token.length() > 400) {
-                                prefs.edit().remove(PushService.K_TOKEN).remove(PushService.K_SINCE).apply();
+                                Secure.clear(MainActivity.this);
+                                Secure.setPending(MainActivity.this, false);
+                                prefs.edit().remove(PushService.K_SINCE).apply();
                                 PushService.stop(MainActivity.this);
                                 return;
                             }
-                            if (!token.equals(prefs.getString(PushService.K_TOKEN, null))) {
-                                prefs.edit().putString(PushService.K_TOKEN, token).remove(PushService.K_SINCE).apply();
+                            // Ключ сеанса — только в зашифрованное хранилище (Keystore), не в обычные настройки.
+                            if (!token.equals(Secure.token(MainActivity.this))) {
+                                // При первом входе по https ждём, пока запомнится сертификат сервера (Pinning.remember):
+                                // токен, отправленный до сверки, мог бы уйти в чужую сеть. Найдётся через пару секунд.
+                                if (!Secure.pending(MainActivity.this) && !pinnedForCurrentServer()) {
+                                    Secure.setPending(MainActivity.this, true);
+                                    root.postDelayed(new Runnable() { @Override public void run() { syncSession(); } }, 2500);
+                                    return;
+                                }
+                                Secure.setPending(MainActivity.this, false);
+                                Secure.setToken(MainActivity.this, token);
+                                prefs.edit().remove(PushService.K_SINCE).apply();
                                 PushService.stop(MainActivity.this);      // служба прежнего аккаунта, если была
                             }
                             PushService.channels(MainActivity.this);
@@ -1408,8 +1420,26 @@ public class MainActivity extends Activity {
                 showError("Сервер просыпается или недоступен", "Ответ сервера: " + response.getStatusCode());
             }
 
+            // ───── Дополнительно к проверке TLS: свой https-сервер принимаем только с закреплённым сертификатом.
+            // Прокси-сервер в Wi-Fi (или чужое приложение с доверенным корневым сертификатом) может расшифровать
+            // https — при этом отдельного onReceivedSslError у WebView не будет. Здесь такая подмена видна:
+            // у своего сервера отпечаток уже должен быть, а прокси его не пройдёт.
+            private int pinNotFound;
+
+            /** Есть ли уже закреплённый отпечаток для этого адреса. Для http (домашняя сеть) — не требуется. */
+            private boolean opensPin(String url) {
+                if (url == null) return false;
+                android.net.Uri u = android.net.Uri.parse(url);
+                if (!"https".equalsIgnoreCase(u.getScheme())) return true;
+                String host = u.getHost();
+                return host != null && Secure.pin(MainActivity.this, "pin:" + host.toLowerCase()) != null;
+            }
+
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // Закрепление: WebView сам не умеет pinning, поэтому пропускаем его https-запросы к своему серверу
+                // через прокси с проверкой отпечатка (строки ниже). Сюда попадает только то, что не прошло
+                // обычную проверку TLS — такой запрос не продолжаем ни при каких условиях, кроме переезда на новый адрес.
                 handler.cancel();
                 mainFrameFailed = true;
                 showError("Сертификат сервера не прошёл проверку", "Приложение не открывает сайты с недоверенным HTTPS-сертификатом. Проверьте адрес или используйте настоящий сертификат.");
@@ -1417,6 +1447,17 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                // Первый вход по https: пока отпечаток не запомнен, соединение могло быть вскрыто подменой.
+                // Показываем страницу только после того, как сертификат запомнен в фоне (обычно доли секунды).
+                if (!mainFrameFailed && url != null && url.toLowerCase().startsWith("https://") && !opensPin(url)) {
+                    pinNotFound++;
+                    if (pinNotFound < 20) view.postDelayed(new Runnable() { @Override public void run() { if (!mainFrameFailed) view.reload(); } }, 600);
+                    else {
+                        mainFrameFailed = true;
+                        showError("Сертификат сервера вызывают сомнения", "Соединение с сервером не удалось закрепить. Проверьте адрес или подключитесь к другой сети Wi-Fi.\n\nПроверка защиты идёт по адресу: " + url);
+                    }
+                    return;
+                }
                 if (!mainFrameFailed) applyMove(url);
                 if (!mainFrameFailed && panel != null && ("error".equals(panel.getTag()) || "loading".equals(panel.getTag()))) hidePanel();
                 if (!mainFrameFailed) checkMainFrame(url);
@@ -1972,6 +2013,16 @@ public class MainActivity extends Activity {
         }, 4000);
     }
 
+    /** Закреплён ли сертификат для текущего адреса сервера (на http-адресе проверять нечего). */
+    private boolean pinnedForCurrentServer() {
+        String server = prefs.getString("server", null);
+        if (server == null) return true;
+        android.net.Uri u = android.net.Uri.parse(server);
+        if (!"https".equalsIgnoreCase(u.getScheme())) return true;
+        String host = u.getHost();
+        return host != null && Secure.pin(this, "pin:" + host.toLowerCase()) != null;
+    }
+
     /** Новый адрес открылся: кладём в его хранилище то, что перенесли со старого, и перезагружаем страницу уже вошедшей. Один раз. */
     private void applyMove(String url) {
         final String server = prefs.getString("server", null);
@@ -1979,12 +2030,12 @@ public class MainActivity extends Activity {
         String data = prefs.getString("move", null);
         boolean tok = prefs.getBoolean("moveTok", false);
         if (data == null && !tok) return;
-        String token = tok ? prefs.getString(PushService.K_TOKEN, "") : "";
+        String token = tok ? String.valueOf(Secure.token(MainActivity.this)) : "";
         prefs.edit().remove("move").remove("moveTok").apply();
         try {
             web.evaluateJavascript("(function(){try{if(localStorage.getItem('nudist.token'))return;var d=JSON.parse(" + JSONObject.quote(data == null ? "{}" : data) + "),k;"
                 + "for(k in d)if(k.indexOf('nudist.')===0&&typeof d[k]==='string')localStorage.setItem(k,d[k]);"
-                + "var t=" + JSONObject.quote(token == null ? "" : token) + ";if(!localStorage.getItem('nudist.token')&&t)localStorage.setItem('nudist.token',JSON.stringify(t));"
+                + "var t=" + JSONObject.quote(token == null || "null".equals(token) ? "" : token) + ";if(!localStorage.getItem('nudist.token')&&t)localStorage.setItem('nudist.token',JSON.stringify(t));"
                 + "if(localStorage.getItem('nudist.token'))location.reload()}catch(e){}})()", null);
         } catch (Throwable e) { /* не вышло — человек просто войдёт заново */ }
     }
@@ -2018,6 +2069,15 @@ public class MainActivity extends Activity {
         tip.setGravity(Gravity.CENTER_HORIZONTAL);
         tip.setPadding(0, dp(14), 0, 0);
         box.addView(tip);
+        // Закрепление сертификата: при первом входе на https-адрес запоминаем сертификат сервера,
+        // дальше WebView сверяет его сам (фильтр прокси ниже). Запоминание — в фоне, чтобы не держать заставку.
+        final String openUrl = server;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                Pinning.remember(MainActivity.this, openUrl);
+                Pinning.prune(MainActivity.this);
+            }
+        }).start();
         web.loadUrl(server + "/" + (update ? "#update" : chat == null ? "" : "#c=" + chat));
         // Заставку убираем по ответу страницы через мост (Bridge.pageReady). Если скрипты в этом WebView
         // не запустились, заставка так и висела бы до перезагрузки — через 12 секунд убираем её сами.
@@ -2075,7 +2135,9 @@ public class MainActivity extends Activity {
                             return;
                         }
                         if (!url.equals(prefs.getString("server", null))) {      // другой сервер — ключ сеанса от прежнего ему не отдаём
-                            prefs.edit().remove(PushService.K_TOKEN).remove(PushService.K_SINCE).apply();
+                            Secure.clear(MainActivity.this);
+                            Secure.setPending(MainActivity.this, false);
+                            prefs.edit().remove(PushService.K_SINCE).apply();
                             PushService.stop(MainActivity.this);
                         }
                         prefs.edit().putString("server", url).apply();
@@ -2125,13 +2187,34 @@ public class MainActivity extends Activity {
         String s = raw == null ? "" : raw.trim();
         if (s.length() == 0 || s.contains(" ")) return null;
         if (!s.matches("(?i)^https?://.*")) {
+            // http без схемы — только для своего сервера в домашней сети: частный адрес и обязательно порт.
+            // Тот же признак «это домашняя сеть» использует политика сети (res/xml/network_security_config.xml):
+            // открытый http остальным адресам приложение не разрешает.
             boolean local = s.matches("^(localhost|\\d{1,3}(\\.\\d{1,3}){3})(:\\d+)?(/.*)?$") || s.matches("^[^/]+:\\d+(/.*)?$");
             s = (local ? "http://" : "https://") + s;
         }
+        if (s.toLowerCase().startsWith("http://") && !isPrivateHost(Uri.parse(s).getHost())) return null;      // открытый http — только частная сеть
         Uri u = Uri.parse(s);
         if (u.getHost() == null || u.getHost().length() == 0) return null;
         String scheme = u.getScheme().toLowerCase();
         return scheme + "://" + u.getHost() + (u.getPort() == -1 ? "" : ":" + u.getPort());
+    }
+
+    /** Адрес из частных диапазонов (домашняя сеть, localhost). Для них разрешён открытый http. */
+    static boolean isPrivateHost(String h) {
+        if (h == null) return false;
+        if (h.equalsIgnoreCase("localhost") || h.equals("127.0.0.1") || h.equals("10.0.2.2")) return true;
+        String[] p = h.split("\\.");
+        if (p.length != 4) return false;
+        try {
+            int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
+            for (String x : p) { int v = Integer.parseInt(x); if (v < 0 || v > 255) return false; }
+            return a == 192 && b == 168                 // 192.168.0.0/16
+                    || a == 10                          // 10.0.0.0/8
+                    || a == 172 && b >= 16 && b <= 31;  // 172.16.0.0/12
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private interface Probe {

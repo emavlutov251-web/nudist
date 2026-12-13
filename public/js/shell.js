@@ -77,11 +77,16 @@ function App() {
     }
   }, [S.ready, S.me && S.me.id]);
   if (S.ready && S.me && S.me.policyNeed && S.me.policy !== S.me.policyNeed) return html`<${PolicyGate} /><${Toasts} />`;
-  if (!S.ready) return html`<div class="splash"><${Logo} s=${88} /><p>${S.offline ? 'Связь потеряна. Переподключаемся…' : 'Снимаем лишнее…'}</p></div><${Toasts} />`;
+  // Заставка. Если ответ сервера задерживается больше двух секунд, «Снимаем лишнее…» превращается в честное
+  // «Связь восстанавливается…»: человек понимает, что приложение не зависло, а ждёт сеть. Раньше заставка
+  // молчала, и на слабом мобильном интернете это выглядело как поломка.
+  if (!S.ready) return html`<div class="splash"><${Logo} s=${88} /><p>${S.offline ? 'Связь потеряна. Переподключаемся…' : S.waiting > 0 ? 'Связь восстанавливается…' : 'Снимаем лишнее…'}</p></div><${Toasts} />`;
   const chat = S.chats[S.ui.chat];
   return html`<div class=${cx('shell', !S.ui.list && chat && 'in-chat', S.ui.panel && chat && 'with-panel', S.ui.hub && 'hub-open')}>
     <${Sidebar} />
-    <main class="main">${S.offline && html`<div class="offline"><${Icon} n="refresh-cw" s=${15} /> Нет связи с сервером. Переподключаемся…</div>`}<${AudioBar} />${chat ? html`<${Main} key=${chat.id + (S.ui.thread || '')} chat=${chat} />` : html`<${Welcome} />`}</main>
+    <main class="main">${S.offline
+      ? html`<div class="offline"><${Icon} n="refresh-cw" s=${15} /> Нет связи с сервером. Переподключаемся…</div>`
+      : S.waiting > 0 && html`<div class="offline"><${Icon} n="refresh-cw" s=${15} /> Связь восстанавливается…</div>`}<${AudioBar} />${chat ? html`<${Main} key=${chat.id + (S.ui.thread || '')} chat=${chat} />` : html`<${Welcome} />`}</main>
     ${S.ui.panel && chat && html`<${InfoPanel} chat=${chat} />`}
     <${Hub} />
     <${NavBar} />

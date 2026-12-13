@@ -198,12 +198,18 @@ function QrLogin({ onToken }) {
 // когда человек вошёл. Так экран входа появляется на медленном интернете за секунды, а не за 13.
 let shellP = null;
 const loadShell = () => (shellP || (shellP = import('./shell.js')));
+// Сообщаем странице, что интерфейс ожил: заставка из index.html (js/boot-note.js) перестаёт
+// переписывать подпись, дальше её текст задаёт каркас.
+try { document.dispatchEvent(new Event('nudist:ready')); } catch (e) { /* старый WebView */ }
 
 // Вошёл (или уже был вход) — показываем приложение. Пока shell.js едет, человек видит ту же заставку.
 function Mounted() {
   const [, force] = useState(0);
   useEffect(() => { let live = true; loadShell().then(m => { if (live) m.mountApp(); }).catch(e => { console.error('shell', e); toast('Не удалось загрузить приложение. Обновите страницу.', 'err'); }); return () => { live = false; }; }, []);
-  return html`<div class="splash"><${Logo} s=${88} /><p>Снимаем лишнее…</p></div><${Toasts} />`;
+  // Пока каркас грузится, заставку рисует эта строка (каркаса ещё нет). Если ответ сервера задерживается
+  // дольше двух секунд, говорим честно: «Связь восстанавливается…» — иначе человек видит немую картинку
+  // и думает, что приложение повисло.
+  return html`<div class="splash"><${Logo} s=${88} /><p>${S.offline ? 'Связь потеряна. Переподключаемся…' : S.waiting > 0 ? 'Связь восстанавливается…' : 'Снимаем лишнее…'}</p></div><${Toasts} />`;
 }
 
 function Toasts() { return html`<div class="toasts" aria-live="polite">${S.toasts.map(t => html`<div key=${t.id} class=${cx('toast', t.kind)}>${t.text}</div>`)}</div>`; }

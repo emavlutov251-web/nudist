@@ -3,7 +3,12 @@
   "version": "1.0.0",
   "description": "Мессенджер «Нудист» — Telegram + Discord в одном, с приколами",
   "main": "server/boot.js",
-  "scripts": { "start": "node server/boot.js", "test": "node scripts/check-project.js && node scripts/smoke.js && node scripts/security-test.js && node scripts/mechanics-test.js" },
-  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server/boot.js",
+    "test": "node scripts/check-project.js && node scripts/web-build-test.js && node scripts/xss-test.js && node scripts/smoke.js && node scripts/security-test.js && node scripts/ws-security-test.js && node scripts/mechanics-test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "license": "MIT"
 }

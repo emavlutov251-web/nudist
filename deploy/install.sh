@@ -58,7 +58,7 @@ echo "node $(node -v), $(caddy version | awk '{print "caddy " $1}'), coturn $(tu
 say "Копирую приложение в $APP"
 id nudist >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin nudist
 mkdir -p "$APP" "$DATA" "$BACKUPS"
-rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git "$SRC"/ "$APP"/
+rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude releases "$SRC"/ "$APP"/
 chown -R root:root "$APP"; chmod -R a+rX "$APP"
 chown -R nudist:nudist "$DATA"; chmod 750 "$DATA"; chmod 700 "$BACKUPS"
 

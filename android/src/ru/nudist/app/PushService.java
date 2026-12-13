@@ -29,6 +29,9 @@ import java.util.Map;
  * Пока приложение открыто на экране, уведомления не показываются: человек и так всё видит.
  */
 public class PushService extends Service {
+    // Ключ сеанса здесь больше не хранится: SharedPreferences читаются с диска, а токен — это вход в аккаунт.
+    // Он живёт в зашифрованном хранилище Secure (ключ шифрования — в системном Keystore). Старое имя
+    // константы оставлено для совместимости: им пользуются MainActivity и проверка «вход есть?».
     static final String PREFS = "nudist", K_TOKEN = "pushToken", K_SINCE = "pushSince";
     static final String CH_MSG = "messages", CH_BG = "background";
     static final String ACTION_OPEN = "ru.nudist.app.OPEN_CHAT", EXTRA_CHAT = "chat";
@@ -44,7 +47,7 @@ public class PushService extends Service {
     /** Запускает службу, если человек вошёл в аккаунт. Вызывать можно сколько угодно раз. */
     static void start(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (p.getString(K_TOKEN, null) == null || p.getString("server", null) == null) return;
+        if (Secure.token(c) == null || p.getString("server", null) == null) return;
         try {
             Intent i = new Intent(c, PushService.class);
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
@@ -115,7 +118,7 @@ public class PushService extends Service {
             return START_NOT_STICKY;
         }
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (p.getString(K_TOKEN, null) == null) {
+        if (Secure.token(this) == null) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -152,13 +155,14 @@ public class PushService extends Service {
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         long wait = 5000;
         while (running) {
-            String token = p.getString(K_TOKEN, null), server = p.getString("server", null);
+            String token = Secure.token(this), server = p.getString("server", null);
             if (token == null || server == null) break;
             long since = p.getLong(K_SINCE, 0);
             try {
                 int code = poll(server, token, since, p);
                 if (code == 401) {      // сеанс завершён (вышли, сменили пароль, забанили): ключ больше не годится
-                    p.edit().remove(K_TOKEN).remove(K_SINCE).apply();
+                    Secure.clear(this);
+                    p.edit().remove(K_SINCE).apply();
                     break;
                 }
                 if (code == 200) {
@@ -195,7 +199,7 @@ public class PushService extends Service {
             if (code != 200) return code;
             JSONObject o = new JSONObject(read(c.getInputStream()));
             // Пока шёл запрос, человек мог выйти из аккаунта или войти в другой: чужое не показываем.
-            if (!running || !token.equals(p.getString(K_TOKEN, null))) return 200;
+            if (!running || !token.equals(Secure.token(this))) return 200;
             JSONArray items = o.optJSONArray("items");
             boolean quiet = MainActivity.visible;
             if (items != null && !quiet) {

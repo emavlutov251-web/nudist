@@ -4,6 +4,9 @@ const http = require('http'), fs = require('fs'), path = require('path'), zlib =
 const { WebSocketServer } = require('./vendor/ws');
 const C = require('./core');
 const Cloud = require('./cloud');
+const Release = require('./release');
+const ServeApk = require('./serve-apk');
+const WsTicket = require('./ws-ticket');
 const A = require('./auth');
 const Hub = require('./hub');
 const Rave = require('./rave');
@@ -332,6 +335,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/upload' && req.method === 'POST') return handleUpload(req, res);
     if (p === '/api/notify' && req.method === 'GET') { const a = sessionOf(req); if (a) { try { A.limit('notify:' + a.u.id, 90, 60000); } catch (e) { return json(res, 429, { error: 'Слишком часто' }); } } return Push.poll(req, res, url, a, json); }      // лента уведомлений для приложения на Android
     if (p === '/api/health') return json(res, 200, { ok: true, uptime: Math.round(process.uptime()), online: C.conns.size, db: { mb: Math.round((C.metrics.dbBytes || 0) / 104857.6) / 10, saveMs: C.metrics.saveMs || 0, unsavedMs: C.unsavedMs() }, cloud: Cloud.enabled ? { ok: !Cloud.status.lastError, savedAgo: Cloud.status.lastOk ? Math.round((Date.now() - Cloud.status.lastOk) / 1000) : null } : undefined, mirror: Cloud.mirrorStatus(), files: (u => u ? { mb: Math.round(u.bytes / 1048576), maxMb: Math.round(u.max / 1048576), count: u.files } : undefined)(Cloud.usage()) });
+    // Одноразовый тикет для WebSocket: страница берёт его по заголовку Authorization, а не токеном в URL.
+    // 30 секунд и один раз — перехватить из журнала нечего, повторно не воспользоваться.
+    if (p === '/api/ws-ticket' && req.method === 'POST') {
+      const s = sessionOf(req);
+      if (!s) return json(res, 401, { error: 'Нужен вход' });
+      try { A.limit('wst:' + s.u.id, 60, 60e3); } catch (e) { return json(res, 429, { error: 'Слишком часто' }); }
+      return json(res, 200, { ticket: WsTicket.issue(A.sid(s.t)), ttl: WsTicket.TTL });      // ключ сеанса в базе = хэш токена
+    }
     if (p === '/api/version') return json(res, 200, { build: buildVer(), apk: Push.apkInfo(), cc: countryOf(req), ui: uiLang(req) });      // ui — язык интерфейса для страницы      // что сейчас выложено: интерфейс и сборка для Android
     if (p === '/api/web-list') {      // что входит в интерфейс: приложение обновляет свою копию по этому списку
       // ?build=1 — вместе со списком отдаём отпечаток (сборка APK вшивает его в приложение)
@@ -423,6 +434,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(req.method === 'HEAD' ? undefined : r.html);
     }
     if (/^\/q\/[\w.-]{1,40}\/?$/.test(p)) return serveStatic(req, res, 'ask.html');      // «Голая правда»: страница анонимного вопроса
+    // Выпуски приложения лежат вне git (server/release.js): /nudist.apk, /releases, /releases/<код>/nudist.apk
+    if (ServeApk.handle(req, res, C.ROOT, json, p)) return;
     return serveStatic(req, res, p);
   } catch (e) {
     if (e instanceof C.PubError) return json(res, 400, { error: e.message });
@@ -435,7 +448,17 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/ws') return socket.destroy();
-  const t = url.searchParams.get('token'), key = A.sid(t), s = db.sessions[key], u = s && db.users[s.user];
+  // Чужой сайт не должен открывать сокет от имени нашего человека (CSWSH). Проверяем Origin до всего.
+  const goodHosts = [String(process.env.SITE_URL || '').replace(/^https?:\/\//, '').replace(/\/+$/, '')];
+  if (!WsTicket.originOk(req, goodHosts)) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
+  // Сначала одноразовый тикет (его выдаёт /api/ws-ticket по заголовку Authorization — токен не попадает
+  // в журналы). Старый ?token= оставлен для уже установленных сборок, но браузеру с чужим Origin им
+  // больше не пройти: Origin проверен выше, а браузер его всегда присылает.
+  // В базе ключ сеанса — хэш токена (A.sid). Тикет поэтому хранит не токен, а сразу ключ сеанса:
+  // так его не надо хэшировать второй раз и не надо держать сам токен где-то ещё.
+  const ticket = url.searchParams.get('ticket');
+  const key = ticket ? WsTicket.redeem(ticket) : A.sid(url.searchParams.get('token'));
+  const s = db.sessions[key], u = s && db.users[s.user];
   wss.handleUpgrade(req, socket, head, ws => {
     if (!s || !u || u.deleted || u.banned) { ws.send(JSON.stringify({ ev: 'session.killed', d: { reason: u && u.banned ? 'Аккаунт заблокирован' : 'Сеанс недействителен' } })); return ws.close(); }
     onConnect(ws, key, s, u, ipOf(req), String(req.headers['user-agent'] || ''));

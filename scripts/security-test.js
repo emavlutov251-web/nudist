@@ -172,6 +172,11 @@ async function access() {
     let flood = false; const fl = await Promise.all(Array.from({ length: 140 }, () => c.err('stars.info', {}))); flood = fl.some(r => !r.ok && /много запросов/i.test(r.e));
     ck('поток запросов упирается в ограничение', flood);
     [owner, a, b, c].forEach(x => x.close());
+  } catch (e) {
+    // Падение внутри сценария: показываем, что сервер записал в журнал. Без этого «внутренняя ошибка»
+    // ничего не говорит о причине, и искать её приходится руками.
+    console.error('журнал сервера:\n' + String(S.log || '').split('\n').filter(l => /\[rpc\]|Error|ошибка/i.test(l)).slice(-8).join('\n'));
+    throw e;
   } finally { await S.stop(); }
 }
 

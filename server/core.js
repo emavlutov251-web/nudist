@@ -30,17 +30,44 @@ Cloud.setDbId(db.meta.dbId);
 
 // Сохранение — это сериализация всей базы. Пока она маленькая, пишем раз в полсекунды; когда растёт — реже,
 // чтобы запись занимала не больше ~5% времени процесса и не тормозила переписку.
+//
+// Почему не на каждый вызов save(): за одну переписку save() вызывается десятки раз (новое сообщение,
+// отметка о прочтении, реакция, огонёк, черновик). Каждый вызов — это сериализация 2,8 МБ JSON.
+// Сейчас save() не пишет сразу: он ставит «есть несохранённое» и один таймер. Таймер и так не срабатывает
+// чаще, чем раз в полсекунды, но у него был изъян: он запускался на ПЕРВОМ изменении, и если человек писал
+// долго, следующая запись начиналась сразу после предыдущей, хотя база менялась всё это время.
+//
+// Теперь так: не чаще раза в секунду и не раньше, чем через 2 секунды тишины — но не позже 5 секунд
+// после первой несохранённой правки. Человек закрыл приложение — данные всё равно на диске через 2 секунды.
+// Долгая переписка — запись раз в секунду, а не двести раз подряд.
 let saveTimer = null, saving = false, dirty = false, saveCost = 0;
+let lastSaveAt = 0, lastChangeAt = 0;      // когда писали в последний раз и когда менялась база
+const SAVE_QUIET = 2000;                   // 2 секунды тишины после последней правки
+const SAVE_MIN = 1000;                     // не чаще раза в секунду
+const SAVE_MAX = 5000;                     // но не позже пяти секунд после первой правки
 const saveDelay = () => Math.min(60000, Math.max(500, Math.round(saveCost * 20)));
 let dirtySince = 0;      // с какого момента в памяти лежит несохранённое: видно в /api/health (db.unsavedMs)
-function save() { if (!dirty) dirtySince = Date.now(); dirty = true; if (!saveTimer) saveTimer = setTimeout(flush, saveDelay()); }
+function save() {
+  const t = Date.now();
+  if (!dirty) { dirtySince = t; lastChangeAt = t; }
+  lastChangeAt = t;
+  dirty = true;
+  if (saveTimer) return;
+  // Когда писать: не раньше секунды после прошлой записи, через 2 с тишины, но не позже 5 с от первой правки.
+  const wait = Math.max(
+    SAVE_MIN - (t - lastSaveAt),                       // не чаще раза в секунду
+    Math.min(SAVE_QUIET, Math.max(0, SAVE_MAX - (t - dirtySince))),   // не раньше тишины и не позже потолка
+    saveDelay()                                        // старая поправка на размер базы остаётся
+  );
+  saveTimer = setTimeout(flush, Math.max(0, wait));
+}
 const unsavedMs = () => (dirty ? Date.now() - dirtySince : 0);
 function flush() {
   saveTimer = null;
   if (saving) { saveTimer = setTimeout(flush, 200); return; }
   if (!dirty) return;
   dirty = false; saving = true;
-  const t0 = Date.now(); if (db.meta) db.meta.savedAt = t0;      // по этой метке при запуске выбирается более свежая из двух копий базы
+  const t0 = Date.now(); lastSaveAt = t0; if (db.meta) db.meta.savedAt = t0;      // по этой метке при запуске выбирается более свежая из двух копий базы
   const text = JSON.stringify(db);
   saveCost = Date.now() - t0; metrics.dbBytes = text.length; metrics.saveMs = saveCost;
   Cloud.queue(text);

@@ -2,6 +2,7 @@
 // Работает в браузерах и в установленном из браузера приложении (PWA). В APK на WebView механизма push нет: для него ниже отдельная лента (GET /api/notify), которую опрашивает фоновая служба приложения.
 const crypto = require('crypto');
 const C = require('./core');
+const Release = require('./release');
 const R = require('./rpc');
 const fs = require('fs'), path = require('path');
 const { db, save, now, need, str } = C;
@@ -78,9 +79,17 @@ function feedAdd(uid, p) {
 // ───── Обновление приложения для Android. Какая сборка последняя, написано в public/apk.json.
 // Страница при запуске сообщает, какая сборка стоит на телефоне (app.hello); если она старее — раз в сутки напоминаем в шторке,
 // пока человек не обновится. В самом приложении просьба обновиться выскакивает при каждом запуске (public/js/growth.js).
+// Сведения о выпуске берём из каталога выпусков (server/release.js), а не из public/apk.json:
+// APK больше не лежит в git, и «что сейчас выложено» должно читаться из того же места, откуда его скачивают.
+// Если выпусков ещё нет (локальный запуск без них) — откатываемся на public/apk.json, как раньше.
 let apkCache = null;
 function apkInfo() {
   if (apkCache) return apkCache;
+  const rel = Release.info(C.ROOT);
+  if (rel && rel.code) {
+    apkCache = { code: rel.code, name: rel.name, size: rel.size, news: rel.news, url: '/releases/current/nudist.apk', sig: Release.signature(C.ROOT) || undefined };
+    return apkCache;
+  }
   try { const j = JSON.parse(fs.readFileSync(path.join(C.ROOT, 'public', 'apk.json'), 'utf8')); apkCache = { code: Number(j.code) || 0, name: String(j.name || ''), size: String(j.size || ''), news: Array.isArray(j.news) ? j.news.slice(0, 8).map(String) : [] }; } catch (e) { apkCache = { code: 0, name: '', size: '', news: [] }; }
   return apkCache;
 }

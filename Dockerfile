@@ -13,6 +13,8 @@ WORKDIR /app
 COPY package.json ./
 COPY server ./server
 COPY public ./public
+# Выпуски APK лежат вне git: если каталог есть локально — кладём его в образ, иначе монтируйте томом.
+COPY releases* ./releases/
 
 # База и загруженные файлы живут в /data — это том, он переживает пересоздание контейнера.
 RUN mkdir -p /data && chown node:node /data

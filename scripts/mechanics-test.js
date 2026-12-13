@@ -6,6 +6,10 @@ const { spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const WS = require('../server/vendor/ws');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// При падении показываем журнал сервера: «внутренняя ошибка» без причины ничего не говорит.
+let LOG = '';
+process.on('unhandledRejection', e => { console.error('журнал сервера:\n' + LOG.split('\n').filter(l => /\[rpc\]|Error/.test(l)).slice(-6).join('\n')); throw e; });
+process.on('exit', () => { const err = LOG.split('\n').filter(l => /\[rpc\]/.test(l)); if (err.length) console.error('сервер сообщил:\n' + err.slice(-5).join('\n')); });
 let bad = 0, total = 0;
 const ck = (name, ok, extra) => { total++; if (!ok) { bad++; console.log('  ✗ ПРОВАЛ:', name, extra === undefined ? '' : JSON.stringify(extra).slice(0, 300)); } else if (process.env.VERBOSE) console.log('  ✓', name); };
 
@@ -13,14 +17,15 @@ const ck = (name, ok, extra) => { total++; if (!ok) { bad++; console.log('  ✗ 
   const port = 3300 + Math.floor(Math.random() * 180), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nudist-mech-')), base = `http://127.0.0.1:${port}`;
   const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, KEEP_AWAKE: 'off', ENERGY_MAX: '3' };
   for (const k of Object.keys(env)) if (/^(SUPABASE_|S3_|OWNERS|LEAF_ADMINS|TG_|YOOKASSA|NODE_ENV|SITE_URL|MOVED_TO)/.test(k)) delete env[k];
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'boot.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let log = ''; srv.stdout.on('data', d => log += d); srv.stderr.on('data', d => log += d);
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'boot.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] }); let log = ''; srv.stdout.on('data', d => { log += d; LOG += d; }); srv.stderr.on('data', d => { log += d; LOG += d; });
   try {
     let up = false; for (let i = 0; i < 60 && !up; i++) { await sleep(250); try { up = (await fetch(base + '/api/health')).ok; } catch (e) { /* ждём */ } }
     if (!up) throw new Error('сервер не поднялся:\n' + log.slice(-1200));
     const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
+    process.on('exit', () => { });      // журнал печатается обработчиком unhandledRejection ниже
     const conn = tok => new Promise((res, rej) => { const ws = new WS(`ws://127.0.0.1:${port}/ws?token=${tok}`); let n = 0; const w = new Map(), c = { evs: [], tok }; ws.on('error', rej);
-      ws.on('message', d => { const q = JSON.parse(String(d)); if (q.ev === 'init') { c.me = q.d.me; return res(c); } if (q.ev) return c.evs.push(q); const x = w.get(q.id); if (x) { w.delete(q.id); q.e !== undefined ? x.no(new Error(q.e)) : x.ok(q.r); } });
-      c.rpc = (m, p) => new Promise((ok, no) => { const i = ++n; w.set(i, { ok, no }); ws.send(JSON.stringify({ id: i, m, p: p || {} })); setTimeout(() => { if (w.has(i)) { w.delete(i); no(new Error('нет ответа на ' + m)); } }, 6000); });
+      ws.on('message', d => { const q = JSON.parse(String(d)); if (q.ev === 'init') { c.me = q.d.me; return res(c); } if (q.ev) return c.evs.push(q); const x = w.get(q.id); if (x) { w.delete(q.id); q.e !== undefined ? x.no(new Error(q.e + ' [' + (x.m || '?') + ']')) : x.ok(q.r); } });
+      c.rpc = (m, p) => new Promise((ok, no) => { const i = ++n; w.set(i, { ok, no, m }); ws.send(JSON.stringify({ id: i, m, p: p || {} })); setTimeout(() => { if (w.has(i)) { w.delete(i); no(new Error('нет ответа на ' + m)); } }, 6000); });
       c.fail = (m, p) => c.rpc(m, p).then(() => null, e => e.message); c.close = () => ws.close(); });
     const reg = async u => { const r = await post('/api/register', { username: u, password: 'Mech-test-' + u, name: u, agree: true, adult: true }); await sleep(200); return conn(r.token); };
     const own = await reg('mech_owner'), a = await reg('mech_anna'), b = await reg('mech_boris');
@@ -92,7 +97,11 @@ const ck = (name, ok, extra) => { total++; if (!ok) { bad++; console.log('  ✗ 
     ck('забытый пароль меняется по коду восстановления', !!rc.token && !!(await post('/api/login', { username: 'mech_anna', password: 'Novyi-parol-1' })).token);
     const link = await own.rpc('admin.user.reset', { id: b.me.id }); const rs = await post('/api/reset', { token: link.token, password: 'Novyi-parol-2' });
     ck('и по одноразовой ссылке от главного админа', !!rs.token && rs.recovery.length === 8 && !!(await post('/api/reset', { token: link.token, password: 'x'.repeat(8) })).error);
-    const dump = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8'));
+    // База пишется не мгновенно: сохранение копится и сбрасывается через 2 секунды тишины (server/core.js).
+    // Ждём, пока файл появится, вместо «прочитать сразу» — иначе тест падал бы на собственном же улучшении.
+    let dump = null;
+    for (let i = 0; i < 40 && !dump; i++) { try { dump = JSON.parse(fs.readFileSync(path.join(dir, 'db.json'), 'utf8')); } catch (e) { await sleep(250); } }
+    if (!dump) throw new Error('база не записалась за 10 секунд');
     const commonId = dump.meta.common, tf = Object.values(dump.chats).find(c => c.username === 'istinnie_druzya');
     ck('«Весь Нудист» заводится сам даже без OWNERS, и зарегистрированные уже внутри', !!commonId && !!dump.chats[commonId] && ['mech_owner', 'mech_anna', 'mech_boris'].every(n => { const u = Object.values(dump.users).find(x => x.username === n); return u && dump.chats[commonId].members[u.id]; }), dump.meta.common);
     ck('«Истинные друзья» не найдены в поиске, вход — только по ссылке и заявке', !!tf && tf.pub === false && tf.approval === true, tf && { pub: tf.pub, approval: tf.approval });

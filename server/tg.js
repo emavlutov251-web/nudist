@@ -9,6 +9,7 @@
 // Выключить: TG_LOGIN=off.
 const crypto = require('crypto');
 const C = require('./core');
+const Release = require('./release');
 const R = require('./rpc');
 const A = require('./auth');
 const { db, save, now, need, fail, str } = C;
@@ -191,7 +192,9 @@ async function callMultipart(method, fields, fileField, filePath, fileName) {
   return j.result;
 }
 // Файл сборки на диске: лежит рядом с сайтом (public/nudist.apk), путь можно задать переменной APK_FILE.
-const apkPath = () => process.env.APK_FILE || path.join(C.ROOT || path.join(__dirname, '..'), 'public', 'nudist.apk');
+// Файл сборки: сначала текущий выпуск (server/release.js — вне git), потом APK_FILE, потом старая копия в public.
+// Порядок ответа на вопрос «что приложить к сообщению»: то же, что отдаёт /nudist.apk.
+const apkPath = () => Release.file(C.ROOT || path.join(__dirname, '..')) || process.env.APK_FILE || path.join(C.ROOT || path.join(__dirname, '..'), 'public', 'nudist.apk');
 
 // ───── рассылка «вышло обновление» в Telegram: человеку, который привязал Telegram, бот пишет первым
 // (в Telegram нельзя написать незнакомцу, поэтому получатели — только те, кто сам нажал Start).

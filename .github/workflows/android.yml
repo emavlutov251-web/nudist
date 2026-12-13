@@ -1,9 +1,16 @@
 # Сборка приложения для Android из исходников. Запускается, когда меняется android/ или интерфейс (public/):
 # интерфейс зашивается внутрь APK (assets/public), поэтому правка public/js тоже требует новой сборки.
+#
 # Подпись постоянная: ключ лежит в секретах репозитория (NUDIST_KEYSTORE_B64, NUDIST_KEYSTORE_PASS) и
 # восстанавливается в файл перед сборкой. Без этого нельзя: RuStore принимает обновление только с той же
 # подписью, а одноразовый ключ (как было до 1.9) ломает обновления поверх установленного приложения.
-# Полученный файл и отпечаток сертификата остаются в артефакте сборки.
+#
+# Куда попадает готовый файл. Раньше его клали в public/nudist.apk руками — отсюда и брались случаи
+# «сборка новая, а люди качают старую». Теперь всё делает этот workflow:
+#   1) GitHub Releases, постоянный адрес /releases/latest/download/nudist.apk;
+#   2) свой сервер по scp в каталог выпусков (если задан секрет NUDIST_SERVER_KEY);
+#   3) артефакт сборки — если первые два недоступны.
+# В git APK не коммитится: мегабайт в истории навсегда никому не нужен (см. server/release.js).
 name: Сборка Android
 
 on:
@@ -12,19 +19,31 @@ on:
     paths:
       - 'android/**'
       - 'public/**'
+      - 'scripts/web-build.js'
+      - 'scripts/release-publish.js'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write      # создать выпуск на GitHub Releases
+
+concurrency:
+  group: android
+  cancel-in-progress: false
 
 jobs:
   apk:
-    name: APK собирается
+    name: APK собирается и выкладывается
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      code: ${{ steps.rel.outputs.code }}
+      sig: ${{ steps.build.outputs.sig }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -41,19 +60,76 @@ jobs:
           echo "$KEY_B64" | base64 -d > nudist.keystore
           chmod 600 nudist.keystore
       - name: Собрать и проверить подпись
+        id: build
         env:
           NUDIST_KEYSTORE_PASS: ${{ secrets.NUDIST_KEYSTORE_PASS }}
         run: |
           cd android
           ANDROID_SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}" SERVER_URL=https://95-174-95-148.sslip.io MIGRATE_FROM=https://nudist.onrender.com bash ./build.sh
           echo "=== отпечаток сертификата (должен всегда совпадать) ==="
-          "$ANDROID_SDK"/build-tools/34.0.0/apksigner verify --print-certs nudist-android.apk | grep SHA-256 | head -1
-          echo "=== файл для выкладки ==="
-          cp nudist-android.apk ../public/nudist.apk
+          SIG="$("$ANDROID_SDK"/build-tools/34.0.0/apksigner verify --print-certs nudist-android.apk | grep SHA-256 | head -1 | sed 's/.*: //')"
+          echo "отпечаток подписи: $SIG"
+          echo "sig=$SIG" >> "$GITHUB_OUTPUT"
+          echo "=== отпечаток интерфейса внутри APK ==="
+          unzip -p nudist-android.apk assets/public/web-build.txt; echo
+          cp nudist-android.apk ../nudist.apk
+      - name: Выпуск вне git (номер версии, описание, метка текущего)
+        id: rel
+        run: |
+          node scripts/release-publish.js --apk nudist.apk \
+            --name "$(node -p "require('./public/apk.json').name")" \
+            --sig "${{ steps.build.outputs.sig }}"
+          CODE="$(cat releases/current)"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "--- что записано ---"
+          echo "current: $CODE"; cat "releases/$CODE/apk.json"
+      - name: Проверить, что сервер отдаст именно этот файл
+        run: |
+          # Поднимаем сервер с каталогом выпусков и смотрим /releases/current/nudist.apk и /api/version.
+          node server/boot.js & SRV=$!
+          for i in $(seq 1 20); do curl -fsS --max-time 2 http://127.0.0.1:3000/api/health >/dev/null 2>&1 && break; sleep 1; done
+          CODE_HTTP="$(curl -s -o /tmp/got.apk -w '%{http_code}' http://127.0.0.1:3000/releases/current/nudist.apk)"
+          SAME="$(cmp -s /tmp/got.apk nudist.apk && echo да || echo нет)"
+          VER="$(curl -s http://127.0.0.1:3000/api/version)"
+          kill $SRV 2>/dev/null || true
+          echo "код ответа: $CODE_HTTP, файл совпадает: $SAME"
+          echo "сервер говорит: $VER"
+          [ "$CODE_HTTP" = "200" ] || { echo "::error::сервер не отдаёт выпуск"; exit 1; }
+          [ "$SAME" = "да" ] || { echo "::error::сервер отдаёт другой файл"; exit 1; }
+          echo "$VER" | grep -q "\"code\":${{ steps.rel.outputs.code }}" || { echo "::error::/api/version не видит новый выпуск"; exit 1; }
+      - name: Выпуск на GitHub Releases (постоянный адрес /releases/latest/download/nudist.apk)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Сборка приложения № ${{ github.run_number }} (код ${{ steps.rel.outputs.code }})
+          body: |
+            Автоматическая сборка из коммита `${{ github.sha }}`.
+            Код версии: **${{ steps.rel.outputs.code }}**
+            Отпечаток подписи: `${{ steps.build.outputs.sig }}`
+            Постоянный адрес последней сборки: `/releases/latest/download/nudist.apk`
+          files: |
+            releases/*/nudist.apk
+            releases/*/apk.json
+          make_latest: true
+      - name: Положить выпуск на свой сервер
+        if: ${{ secrets.NUDIST_SERVER_KEY != '' }}
+        env:
+          KEY: ${{ secrets.NUDIST_SERVER_KEY }}
+          CODE: ${{ steps.rel.outputs.code }}
+        run: |
+          # Каталог тот же, что читает сервер (RELEASE_DIR). Перезапуск не нужен: метку current сервер
+          # читает при каждом запросе, сведения кеширует на 5 секунд.
+          install -m 600 -D /dev/null ~/.ssh/id_deploy
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          ssh-keyscan -H 95.174.95.148 >> ~/.ssh/known_hosts 2>/dev/null || true
+          DEST=/var/lib/nudist/releases
+          ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mkdir -p $DEST/$CODE && sudo chown -R user1 $DEST && rm -rf /tmp/rel-$CODE && mkdir -p /tmp/rel-$CODE"
+          scp -i ~/.ssh/id_deploy "releases/$CODE/nudist.apk" "releases/$CODE/apk.json" "user1@95.174.95.148:/tmp/rel-$CODE/"
+          ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mv /tmp/rel-$CODE/nudist.apk /tmp/rel-$CODE/apk.json $DEST/$CODE/ && printf '%s\n' $CODE | sudo tee $DEST/current >/dev/null && cat $DEST/current"
       - uses: actions/upload-artifact@v4
         with:
           name: nudist-apk
           path: |
-            android/nudist-android.apk
-            public/nudist.apk
+            nudist.apk
+            releases/*/apk.json
           if-no-files-found: error

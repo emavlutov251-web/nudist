@@ -5,3 +5,12 @@ android/nudist.keystore
 .env
 package-lock.json
 public/js/chunk/
+
+# Выпуски приложения (APK) вне git: каталог releases/ создаётся сборкой и живёт на сервере.
+# Сам файл весит мегабайт и в репозитории не нужен — см. server/release.js.
+releases/
+# APK в public больше не хранится в git: его место — releases/<код>/. Файл остаётся только у того,
+# кто собирает локально, и у сервера, куда его кладёт выпуск.
+public/nudist.apk
+android/nudist-android.apk
+android/nudist-unsigned.apk

@@ -19,7 +19,7 @@ NEW=\$(git rev-parse FETCH_HEAD); OLD=\$(cat "\$APP/.rev" 2>/dev/null || true)
 [ "\$NEW" = "\$OLD" ] && exit 0
 git reset -q --hard FETCH_HEAD
 for f in server/*.js; do node --check "\$f"; done
-rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev ./ "\$APP"/
+rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude releases ./ "\$APP"/
 echo "\$NEW" > "\$APP/.rev"; chown -R root:root "\$APP"; chmod -R a+rX "\$APP"
 systemctl restart nudist
 logger -t nudist-update "обновлено до \$NEW"

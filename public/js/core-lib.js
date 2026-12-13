@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS = {
   noise: true, echo: true, ptt: false, scale: 1, transcribe: false, folders: [], recentEmoji: ['👍', '❤️', '😂', '🔥', '🍃', '😮', '😢', '🙏'], gifs: [], stickers: [], hiddenPacks: [], searchHistory: [], autoArchive: false, beta: false, bossTitle: 'Отчёт_Q3_финал_v7.xlsx',
 };
 export const S = {
-  token: null, ready: false, offline: false, me: null, users: {}, chats: {}, servers: {}, msgs: {}, hist: {}, typing: {}, rooms: {}, stories: [], flags: {}, prices: {}, sys: null, conn: null,
+  token: null, ready: false, offline: false, waiting: 0,     // waiting — сколько запросов ждёт ответ дольше двух секунд me: null, users: {}, chats: {}, servers: {}, msgs: {}, hist: {}, typing: {}, rooms: {}, stories: [], flags: {}, prices: {}, sys: null, conn: null,
   settings: structuredClone(DEFAULT_SETTINGS), toasts: [], modals: [], menu: null, viewer: null, storyView: null, player: null,
   ui: { chat: null, thread: null, server: null, folder: 'all', panel: false, list: true, archive: false, q: '', reply: null, edit: null, sel: null, boss: false, jump: null, trail: [], hub: null },
 };
@@ -105,8 +105,12 @@ export function md(src, opt = {}) {
   let s = src.replace(/```([\w+#-]*)[ \t]*\n?([\s\S]*?)```/g, (m, lang, code) => keep(`<pre class="code"><div class="code-h"><span>${esc(lang || 'код')}</span><button type="button" data-copy>копировать</button></div><code>${hl(code.replace(/\n$/, ''), lang)}</code></pre>`));
   s = s.replace(/`([^`\n]+)`/g, (m, c) => keep(`<code class="mono" data-copyable title="Нажмите, чтобы скопировать">${esc(c)}</code>`));
   s = esc(s);
-  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, t, u) => keep(`<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`));
-  s = s.replace(/https?:\/\/[^\s<\u0001]+/g, u => { let tail = ''; const m = u.match(/(?:[.,;:!?)\]}»]|&quot;|&#39;|&gt;)+$/); if (m) { tail = m[0]; u = u.slice(0, -tail.length); } return keep(`<a href="${u}" target="_blank" rel="noopener noreferrer">${u.length > 70 ? u.slice(0, 60) + '…' : u}</a>`) + tail; });
+  // Ссылки: адрес уже прошёл esc() (кавычки стали сущностями), но схему проверяем отдельно.
+  // Так в href не попадёт javascript:, data: или vbscript: — браузер выполнил бы их по клику.
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, t, u) => (/^https?:\/\//i.test(u.replace(/&amp;/g, '&')) ? keep(`<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`) : m));
+  // Голые ссылки. Разрешаем только http и https: остальные схемы остаются обычным текстом.
+  s = s.replace(/(?:https?:\/\/|www\.)[^\s<\u0001]+/g, u => {
+    const href = /^www\./i.test(u) ? 'https://' + u : u; let tail = ''; const m = u.match(/(?:[.,;:!?)\]}»]|&quot;|&#39;|&gt;)+$/); if (m) { tail = m[0]; u = u.slice(0, -tail.length); } return keep(`<a href="${href}" target="_blank" rel="noopener noreferrer">${u.length > 70 ? u.slice(0, 60) + '…' : u}</a>`) + tail; });
   s = s.replace(/\*\*([^*\n][^\n]*?)\*\*/g, '<b>$1</b>').replace(/__([^_\n][^\n]*?)__/g, '<i>$1</i>').replace(/~~([^~\n]+?)~~/g, '<s>$1</s>').replace(/\|\|([^|\n][^\n]*?)\|\|/g, '<span class="spoiler" data-spoiler title="Снять листок">$1</span>');
   s = s.replace(/(^|[\s(>])@([a-zA-Z][a-zA-Z0-9_]{2,31})\b/g, (m, p, n) => `${p}<a class="mention${opt.me && n.toLowerCase() === opt.me ? ' me' : ''}${/^(all|everyone|here)$/.test(n) ? ' me' : ''}" data-mention="${n}">@${n}</a>`);
   s = s.replace(/(^|[\s(>])#([\p{L}\p{N}_]{2,40})/gu, (m, p, t) => `${p}<a class="tag" data-tag="${t}">#${t}</a>`);
@@ -143,21 +147,47 @@ export function connect() {
   // переключения аккаунта или загрузки каркаса) открывал ещё один сокет: сервер видел два «init»
   // от одного человека, события приходили дважды, а старый сокет ещё и переподключался сам.
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?token=' + encodeURIComponent(S.token));
-  const my = ws; ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { backoff = 500; };
-  ws.onmessage = e => {
+  // Адрес сокета собираем после того, как попросим одноразовый тикет: токен сессии в URL не ставим —
+  // он попадал бы в журналы прокси и сервера, а по нему можно войти за человека (server/ws-ticket.js).
+  // Если тикет получить не удалось (старый сервер, нет сети), подключаемся старым способом: пусть лучше
+  // связь будет, чем человек останется без чата из-за несовпадения версий.
+  const base = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+  const open = suffix => {
+    if (closing) return;
+    ws = new WebSocket(base + suffix);
+    wire(ws);
+  };
+  const wire = sock => {
+    const my = sock; sock.binaryType = 'arraybuffer';
+    wireHandlers(sock, my);
+  };
+  wsTicket().then(tk => open(tk ? '?ticket=' + encodeURIComponent(tk) : '?token=' + encodeURIComponent(S.token)))
+    .catch(() => open('?token=' + encodeURIComponent(S.token)));
+  return;
+}
+/** Одноразовый тикет для сокета (см. server/ws-ticket.js). null — если сервер его не выдаёт. */
+async function wsTicket() {
+  try {
+    const r = await fetch('/api/ws-ticket', { method: 'POST', headers: { authorization: 'Bearer ' + S.token } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && typeof j.ticket === 'string' ? j.ticket : null;
+  } catch (e) { return null; }
+}
+function wireHandlers(sock, my) {
+  sock.onopen = () => { backoff = 500; if (S.offline) { S.offline = false; bump(); } };
+  sock.onmessage = e => {
     if (typeof e.data !== 'string') { for (const f of handlers['#bin'] || []) { try { f(e.data); } catch (err) { console.error('[bin]', err); } } return; } // двоичные кадры: звук звонка через сервер
     const q = JSON.parse(e.data);
     if (q.id) { const p = pending.get(q.id); if (p) { pending.delete(q.id); q.e ? p.no(new Error(q.e)) : p.ok(q.r === undefined ? true : q.r); } return; }
     for (const f of handlers[q.ev] || []) { try { f(q.d); } catch (err) { console.error('[event ' + q.ev + ']', err); } }
     bump();
   };
-  ws.onclose = () => {
+  sock.onclose = () => {
     if (ws !== my) return;
     for (const p of pending.values()) p.no(new Error('Соединение потеряно')); pending.clear();
     if (closing || !S.token) return;
-    S.offline = true; bump(); setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 8000);
+    S.offline = true; S.reconnecting = false; bump(); setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 8000);
   };
 }
 export function disconnect() { closing = true; if (ws) ws.close(); ws = null; }
@@ -168,20 +198,35 @@ export function rpc(m, p) {
   // Пока связь восстанавливается, запрос не рушим сразу: ждём до 8 секунд. Раньше человек видел
   // «Нет соединения с сервером» на пустом месте — связь обрывалась на секунду, и все открытые окна
   // (знакомство, магазин, чаты) показывали ошибку вместо обычного ожидания.
+  //
+  // Но тишина тоже пугает: если ответа нет дольше двух секунд, наверху появляется полоса
+  // «Связь восстанавливается…» — человек видит, что приложение не повисло, а ждёт сеть.
+  // Счётчик S.waiting считает именно такие запросы; полосу рисует каркас (shell.js).
   return new Promise((ok, no) => {
+    let slow = null;
+    const settle = (fn, v) => {
+      if (slow) { clearTimeout(slow); slow = null; }
+      fn(v);
+    };
+    const mark = () => { S.waiting++; if (S.waiting === 1) bump(); };
+    const unmark = () => { if (S.waiting > 0) { S.waiting--; if (!S.waiting) bump(); } };
+    let marked = false;
+    const slowDown = () => { if (!marked) { marked = true; mark(); } };
     const send = () => {
       if (ws && ws.readyState === 1) {
-        const i = ++rid; pending.set(i, { ok, no }); ws.send(JSON.stringify({ id: i, m, p: p || {} }));
-        setTimeout(() => { if (pending.delete(i)) no(new Error('Сервер не отвечает')); }, 30000);
+        const i = ++rid; pending.set(i, { ok: v => { if (marked) unmark(); settle(ok, v); }, no: e => { if (marked) unmark(); settle(no, e); } });
+        ws.send(JSON.stringify({ id: i, m, p: p || {} }));
+        setTimeout(() => { if (pending.delete(i)) { if (marked) unmark(); settle(no, new Error('Сервер не отвечает')); } }, 30000);
         return true;
       }
       return false;
     };
     if (send()) return;
+    slow = setTimeout(slowDown, 2000);      // две секунды тишины — уже повод сказать «восстанавливаем связь»
     const t0 = Date.now();
     const tick = () => {
       if (send()) return;
-      if (Date.now() - t0 > 8000) return no(new Error('Нет соединения с сервером'));
+      if (Date.now() - t0 > 8000) return settle(no, new Error('Нет соединения с сервером'));
       setTimeout(tick, 400);
     };
     setTimeout(tick, 400);
