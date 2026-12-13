@@ -63,6 +63,11 @@ if [ -z "\$OK" ] && [ -n "\$OLD" ]; then
   exit 1
 fi
 logger -t nudist-update "обновлено до \$NEW"
+# Выпуск приложения мог обновиться вместе с сервером: если сервер не может его раздавать (нет /nudist.apk),
+# просим его забрать файл из GitHub Releases и пишем в журнал, что получилось.
+if ! curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:3000/nudist.apk" 2>/dev/null; then
+  ( cd "$APP" && node -e "require('./server/release').fetchFromReleases('$APP', console.log).then(r=>{if(r&&!r.skipped)console.log('[apk] выпуск '+r.code)})" || true ) 2>&1 | logger -t nudist-update
+fi
 U
 chmod 755 /usr/local/bin/nudist-update
 cat > /etc/systemd/system/nudist-update.service <<'U'

@@ -74,6 +74,8 @@ jobs:
           else
             echo "::notice::ветки release ещё нет — проверка совместимости пропущена (первый выпуск)"
           fi
+      - name: Выпуск приложения (номер версии, раздача, загрузка из Releases)
+        run: node scripts/release-test.js
       - name: Docker-образ собирается и запускается
         run: |
           docker build -t nudist:ci .

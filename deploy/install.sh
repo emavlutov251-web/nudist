@@ -74,6 +74,7 @@ NODE_ENV=production
 HOST=127.0.0.1
 PORT=3000
 DATA_DIR=$DATA
+RELEASE_DIR=$DATA/releases      # выпуски APK: сервер раздаёт их и сам забирает из GitHub Releases
 TURN_HOST=$DOMAIN
 TURN_SECRET=$SECRET
 # --- свои настройки (ниже этой строки install.sh ничего не трогает), например MAX_UPLOAD_MB=200

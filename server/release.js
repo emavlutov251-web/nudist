@@ -18,9 +18,15 @@ const path = require('path');
 
 let cache = { dir: '', at: 0, info: null };
 
-/** Каталог выпусков. RELEASE_DIR — на сервере; иначе releases/ рядом с репозиторием. */
+/** Каталог выпусков. RELEASE_DIR — на сервере; иначе <DATA_DIR>/releases, а без него — releases/ рядом с кодом.
+ *
+ * Почему не рядом с кодом по умолчанию: /opt/nudist принадлежит root (так его ставит установщик и
+ * обновление — chown -R root:root), а служба работает от nudist. Скачать туда выпуск она не смогла бы,
+ * и «сервер сам забирает APK» тихо не работало бы. Каталог данных у службы свой и доступен на запись. */
 function releaseDir(root) {
-  const dir = process.env.RELEASE_DIR || path.join(root || path.join(__dirname, '..'), 'releases');
+  const base = root || path.join(__dirname, '..');
+  const data = process.env.DATA_DIR || path.join(base, 'data');
+  const dir = process.env.RELEASE_DIR || path.join(data, 'releases');
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* нет прав — увидим при чтении */ }
   return dir;
 }
@@ -90,4 +96,73 @@ function signature(root) {
   try { return fs.readFileSync(path.join(cur.dir, 'sig.txt'), 'utf8').trim(); } catch (e) { return ''; }
 }
 
-module.exports = { releaseDir, current, info, file, list, signature };
+// ───── Выпуск из GitHub Releases (когда нет SSH-доступа к серверу)
+//
+// Беда, которую это лечит: сборка кладёт APK в GitHub Releases, а на сервер его везут по scp — нужен
+// приватный ключ в секретах CI. Ключа может не быть (или он не тот), и тогда «выложили обновление»,
+// а сайт отвечает «выпусков нет»: телефону скачивать нечего, и человек видит вечную загрузку.
+//
+// Поэтому сервер умеет забрать выпуск сам — по обычному https, без ключей и без доступа к серверу.
+// Включается переменной APK_FROM_RELEASES=owner/repo (например emavlutov251-web/nudist). При старте,
+// если каталог выпусков пуст (или в нём нет версии, которую обещает APK_FROM_RELEASES), сервер
+// скачивает /releases/latest/download/nudist.apk и apk.json, проверяет размер и номер версии и только
+// потом ставит метку current. Скачанное живёт в RELEASE_DIR и переживает перезапуск (rsync исключает data).
+//
+// Важно: ничего не затирается молча. Уже выложенный выпуск с тем же или большим номером остаётся.
+const DEFAULT_REPO = 'emavlutov251-web/nudist';
+
+function repoSlug() {
+  const v = String(process.env.APK_FROM_RELEASES || '').trim();
+  if (v === 'off' || v === '0') return '';          // выключено намеренно
+  const m = /^[\w.-]+\/[\w.-]+$/.test(v) ? v : DEFAULT_REPO;
+  return m;
+}
+
+/** Скачать текущий выпуск из GitHub Releases. Возвращает { code, bytes } или null. */
+async function fetchFromReleases(root, log) {
+  const repo = repoSlug();
+  if (!repo) return null;
+  const say = log || (() => {});
+  const base = `https://github.com/${repo}/releases/latest/download`;
+  const headers = { 'user-agent': 'NudistServer/1.0' };
+  if (process.env.GITHUB_TOKEN) headers.authorization = 'Bearer ' + process.env.GITHUB_TOKEN;   // на случай лимита
+  try {
+    // 1) Описание — из него узнаём номер версии. Без номера скачивать нечего: телефон сравнивает числа.
+    const rj = await fetch(base + '/apk.json', { headers, signal: AbortSignal.timeout(15000), redirect: 'follow' });
+    if (!rj.ok) { say(`[apk] GitHub Releases: описания нет (${rj.status})`); return null; }
+    const meta = await rj.json().catch(() => null);
+    const code = Number(meta && meta.code) || 0;
+    if (!code) { say('[apk] GitHub Releases: в apk.json нет кода версии'); return null; }
+
+    const dir = releaseDir(root);
+    const have = current(root);
+    if (have && have.code >= code) return { code: have.code, bytes: 0, skipped: true };   // уже не хуже
+
+    // 2) Сам файл — во временный каталог, чтобы оборванная загрузка не выглядела выпуском.
+    const ra = await fetch(base + '/nudist.apk', { headers, signal: AbortSignal.timeout(120000), redirect: 'follow' });
+    if (!ra.ok) { say(`[apk] GitHub Releases: файла нет (${ra.status})`); return null; }
+    const buf = Buffer.from(await ra.arrayBuffer());
+    if (buf.length < 200 * 1024) { say(`[apk] GitHub Releases: файл подозрительно мал (${buf.length} б)`); return null; }
+    if (buf.slice(0, 2).toString('latin1') !== 'PK') { say('[apk] GitHub Releases: это не APK (не zip)'); return null; }
+
+    // 3) Раскладка: <код>/nudist.apk + apk.json. Метку current ставим последней и атомарно.
+    const dst = path.join(dir, String(code));
+    fs.mkdirSync(dst, { recursive: true });
+    const tmp = path.join(dst, 'nudist.apk.part');
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, path.join(dst, 'nudist.apk'));
+    fs.writeFileSync(path.join(dst, 'apk.json'), JSON.stringify(meta, null, 2) + '\n');
+    if (process.env.APK_EXPECT_SIG) fs.writeFileSync(path.join(dst, 'sig.txt'), process.env.APK_EXPECT_SIG.trim() + '\n');
+    const cur = path.join(dir, 'current.tmp');
+    fs.writeFileSync(cur, String(code) + '\n');
+    fs.renameSync(cur, path.join(dir, 'current'));
+    cache = { dir: '', at: 0, info: null };            // сведения перечитаются
+    say(`[apk] выпуск ${code} забран из GitHub Releases (${(buf.length / 1048576).toFixed(2)} МБ)`);
+    return { code, bytes: buf.length };
+  } catch (e) {
+    say('[apk] GitHub Releases недоступен: ' + e.message);
+    return null;
+  }
+}
+
+module.exports = { releaseDir, current, info, file, list, signature, fetchFromReleases, repoSlug };
