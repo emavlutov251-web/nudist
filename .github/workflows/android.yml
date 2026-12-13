@@ -132,9 +132,12 @@ jobs:
             Код версии: **${{ steps.rel.outputs.code }}**
             Отпечаток подписи: `${{ steps.build.outputs.sig }}`
             Постоянный адрес последней сборки: `/releases/latest/download/nudist.apk`
+          # Точные пути, без масок: в каталоге выпусков мог остаться файл прошлого выпуска (он кешируется),
+          # и «data/releases/*/apk.json» подхватывал ОБА — в релиз уезжало описание старого выпуска
+          # (код 50) рядом с новым файлом. Здесь один выпуск, и он известен по номеру.
           files: |
-            data/releases/*/nudist.apk
-            data/releases/*/apk.json
+            data/releases/${{ steps.rel.outputs.code }}/nudist.apk
+            data/releases/${{ steps.rel.outputs.code }}/apk.json
           make_latest: true
       - name: Положить выпуск на свой сервер
         # Внимание: secrets нельзя использовать в if — GitHub не разрешает их в условиях, и файл
@@ -163,5 +166,5 @@ jobs:
           name: nudist-apk
           path: |
             nudist.apk
-            data/releases/*/apk.json
+            data/releases/${{ steps.rel.outputs.code }}/apk.json
           if-no-files-found: error
