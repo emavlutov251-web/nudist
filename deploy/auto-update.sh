@@ -22,6 +22,15 @@ for f in server/*.js; do node --check "\$f"; done
 # Точка возврата: помним, что было до обновления. Если служба не поднялась — сами откатываемся,
 # иначе сервер молча лежит, пока кто-нибудь не посмотрит журнал.
 PREV=\$(cat "\$APP/.rev-prev" 2>/dev/null || true)
+# Снимок базы перед каждой выкладкой: код откатить легко, данные — нет. Храним 10 последних
+# (по одной на выкладку), рядом с базой, чтобы не потерялись при rsync (data исключён).
+if [ -f "\$APP/data/db.json" ]; then
+  BK="\$APP/data/backup-db"; mkdir -p "\$BK"
+  STAMP=\$(date -u +%Y%m%d-%H%M%S)
+  cp "\$APP/data/db.json" "\$BK/db.json.\${OLD:-pre}-\$STAMP" 2>/dev/null || true
+  ls -1t "\$BK"/db.json.* 2>/dev/null | tail -n +11 | xargs -r rm -f
+  logger -t nudist-update "снимок базы: \$BK/db.json.\${OLD:-pre}-\$STAMP"
+fi
 [ -n "\$OLD" ] && echo "\$OLD" > "\$APP/.rev-prev"
 rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude .rev-prev --exclude releases ./ "\$APP"/
 echo "\$NEW" > "\$APP/.rev"; chown -R root:root "\$APP"; chmod -R a+rX "\$APP"
