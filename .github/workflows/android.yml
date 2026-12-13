@@ -92,10 +92,12 @@ jobs:
           node scripts/release-publish.js --apk nudist.apk \
             --name "$(node -p "require('./public/apk.json').name")" \
             --sig "${{ steps.build.outputs.sig }}"
-          CODE="$(cat releases/current)"
+          # Каталог — тот же, что у сервера: RELEASE_DIR, иначе <DATA_DIR>/releases, иначе data/releases.
+          REL="${RELEASE_DIR:-${DATA_DIR:-$PWD}/releases}"
+          CODE="$(cat "$REL/current")"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "--- что записано ---"
-          echo "current: $CODE"; cat "releases/$CODE/apk.json"
+          echo "current: $CODE"; cat "$REL/$CODE/apk.json"
       - name: Проверить, что сервер отдаст именно этот файл
         env:
           # Сервер умеет подтягивать выпуск из GitHub Releases — на этой проверке это мешает: он забрал бы
@@ -125,8 +127,8 @@ jobs:
             Отпечаток подписи: `${{ steps.build.outputs.sig }}`
             Постоянный адрес последней сборки: `/releases/latest/download/nudist.apk`
           files: |
-            releases/*/nudist.apk
-            releases/*/apk.json
+            data/releases/*/nudist.apk
+            data/releases/*/apk.json
           make_latest: true
       - name: Положить выпуск на свой сервер
         # Внимание: secrets нельзя использовать в if — GitHub не разрешает их в условиях, и файл
@@ -147,12 +149,13 @@ jobs:
           ssh-keyscan -H 95.174.95.148 >> ~/.ssh/known_hosts 2>/dev/null || true
           DEST=/var/lib/nudist/releases
           ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mkdir -p $DEST/$CODE && sudo chown -R user1 $DEST && rm -rf /tmp/rel-$CODE && mkdir -p /tmp/rel-$CODE"
-          scp -i ~/.ssh/id_deploy "releases/$CODE/nudist.apk" "releases/$CODE/apk.json" "user1@95.174.95.148:/tmp/rel-$CODE/"
+          REL="${RELEASE_DIR:-${DATA_DIR:-$PWD}/releases}"
+          scp -i ~/.ssh/id_deploy "$REL/$CODE/nudist.apk" "$REL/$CODE/apk.json" "user1@95.174.95.148:/tmp/rel-$CODE/"
           ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mv /tmp/rel-$CODE/nudist.apk /tmp/rel-$CODE/apk.json $DEST/$CODE/ && printf '%s\n' $CODE | sudo tee $DEST/current >/dev/null && cat $DEST/current"
       - uses: actions/upload-artifact@v4
         with:
           name: nudist-apk
           path: |
             nudist.apk
-            releases/*/apk.json
+            data/releases/*/apk.json
           if-no-files-found: error
