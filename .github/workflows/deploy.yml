@@ -64,9 +64,16 @@ jobs:
       # (то, что сейчас на проде) и проверяем вход, отказы новых методов и поведение без тикета.
       - name: Новый клиент работает со старым сервером (release)
         run: |
-          git fetch --depth 1 origin release
-          git worktree add /tmp/oldrel FETCH_HEAD
-          node scripts/backcompat-test.js
+          # checkout@v4 делает мелкий клон без ветки release, поэтому сначала качаем её, а worktree
+          # делаем от FETCH_HEAD: локальной ветки release тут нет, «worktree add release» и правда упал бы.
+          if git ls-remote --exit-code --heads origin release >/dev/null 2>&1; then
+            rm -rf "$RUNNER_TEMP/oldrel"
+            git fetch --depth 1 origin release
+            git worktree add "$RUNNER_TEMP/oldrel" FETCH_HEAD
+            OLD_SERVER_DIR="$RUNNER_TEMP/oldrel" node scripts/backcompat-test.js
+          else
+            echo "::notice::ветки release ещё нет — проверка совместимости пропущена (первый выпуск)"
+          fi
       - name: Docker-образ собирается и запускается
         run: |
           docker build -t nudist:ci .
