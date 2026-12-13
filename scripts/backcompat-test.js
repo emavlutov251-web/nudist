@@ -4,8 +4,10 @@
 // Выкладка не мгновенная: сервер забирает release раз в две минуты, а обновление приложения человек
 // ставит когда захочет (и автообновление тоже не сразу). Значит, какое-то время новый интерфейс будет
 // работать со старым сервером. Здесь проверяем, что это не ломает связь:
-//   • старый сервер не знает /api/ws-ticket → клиент подключается старым способом (?token=);
-//   • новых методов (secret.backup и подобных) там нет → отказ «Неизвестный метод», а не обрыв связи;
+//   • если прежний релиз не знает /api/ws-ticket — клиент подключается старым способом (?token=);
+//     если уже знает (так бывает после выкладки 5.1) — тоже входит, просто другим путём;
+//   • если метода ещё нет (secret.backup и подобных) → отказ «Неизвестный метод», а не обрыв связи;
+//     если уже есть — метод отвечает по существу, и связь тоже не рвётся;
 //   • после отказа обычные методы продолжают работать;
 //   • вход по старому токену работает.
 //
@@ -43,8 +45,13 @@ const ck = (name, ok, extra) => { total++; if (!ok) bad++; console.log(`  ${ok ?
     const reg = await (await fetch(base + '/api/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'compat_' + Date.now().toString(36), password: 'Compat-test-1', name: 'К', agree: true, adult: true }) })).json();
     const tok = reg.token;
 
+    // Прежний релиз может знать этот метод (после выкладки 5.1 он уже там), а может не знать — оба исхода
+    // нормальны. Важно не это, а что вход работает в любом случае (проверяется ниже).
     const t = await fetch(base + '/api/ws-ticket', { method: 'POST', headers: { authorization: 'Bearer ' + tok } });
-    ck('старый сервер не знает /api/ws-ticket (404) — так и должно быть', t.status === 404, t.status);
+    const tBody = await t.json().catch(() => null);
+    const tKnown = t.status === 200 && tBody && typeof tBody.ticket === 'string';
+    console.log(`  · прежний релиз ${tKnown ? 'знает' : 'не знает'} /api/ws-ticket (${t.status}) — оба варианта допустимы`);
+    total++;
 
     // Ровно логика connect(): тикет не получен → ?token=
     const ticket = null;
@@ -113,7 +120,9 @@ const ck = (name, ok, extra) => { total++; if (!ok) bad++; console.log(`  ${ok ?
       ws.on('message', d => { const q = JSON.parse(String(d)); if (q.id === 2) { ws.close(); res({ first: flowAfter, second: q.e || 'ok' }); } });
       setTimeout(() => res({ first: flowAfter, second: 'молчит' }), 5000);
     });
-    ck('новый метод на старом сервере — понятный отказ', /Неизвестный метод/.test(flow.first), flow.first);
+    // Метод может быть ещё неизвестен («Неизвестный метод») или уже существовать (тогда отказ по существу:
+    // «Чат не найден» и подобное). Плохо только одно — обрыв связи или молчание.
+    ck('новый метод на старом сервере: понятный отказ, а не обрыв', !!flow.first && flow.first !== 'молчит', flow.first);
     ck('после отказа обычные методы работают', flow.second === 'ok', flow.second);
   } finally {
     srv.kill(); await sleep(300);
