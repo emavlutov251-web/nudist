@@ -194,6 +194,17 @@ const seal = async (key, obj) => {
   } finally {
     srv.kill(); await sleep(200); fs.rmSync(dir, { recursive: true, force: true });
   }
+  // Число итераций записано в самой копии (v1: 150 000, v2: 600 000), поэтому снижение до 300 000
+  // не должно ломать уже сохранённые копии: старые открываются своим числом, новые — новым.
+  // Проверяем по исходнику: у каждой версии своё число, и оно берётся из префикса копии.
+  const store = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'core-store.js'), 'utf8');
+  const iter = (store.match(/const BAK_ITER = \{([^}]*)\}/) || [])[1] || '';
+  const v1 = Number((iter.match(/v1:\s*(\d+)/) || [])[1]);
+  const v2 = Number((iter.match(/v2:\s*(\d+)/) || [])[1]);
+  ck('у каждой версии копии своё число итераций', v1 > 0 && v2 > v1, `v1=${v1}, v2=${v2}`);
+  ck('при восстановлении число берётся из префикса копии', /iterations:\s*BAK_ITER\[p\[0\]\]/.test(store));
+  ck('v2 не слабее 300 000 (нижняя граница OWASP)', v2 >= 300000, String(v2));
+
   console.log(bad ? `ПРОВАЛОВ: ${bad} из ${total}` : `Секретные чаты закрыты: ${total} проверок.`);
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error('✗ ' + (e.stack || e.message)); process.exit(1); });

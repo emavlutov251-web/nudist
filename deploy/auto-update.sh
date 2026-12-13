@@ -37,6 +37,9 @@ if [ -f "\$D/db.json" ]; then
   BK="\$D/backup-db"; mkdir -p "\$BK"
   STAMP=\$(date -u +%Y%m%d-%H%M%S)
   cp -p "\$D/db.json" "\$BK/db.json.\${OLD:-pre}-\$STAMP" 2>/dev/null || true
+  # Копии принадлежат службе (nudist), а обновление идёт от root: без этого каталог стал бы root:root,
+  # и после восстановления сервер не смог бы прочитать собственную базу.
+  chown --reference="\$D/db.json" "\$BK" "\$BK/db.json.\${OLD:-pre}-\$STAMP" 2>/dev/null || true
   ls -1t "\$BK"/db.json.* 2>/dev/null | tail -n +11 | xargs -r rm -f
   while [ "\$(du -sm "\$BK" 2>/dev/null | cut -f1)" -gt "\$LIMIT_MB" ]; do
     ls -1t "\$BK"/db.json.* 2>/dev/null | tail -1 | xargs -r rm -f
