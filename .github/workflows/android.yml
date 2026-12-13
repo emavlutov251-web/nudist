@@ -89,11 +89,17 @@ jobs:
       - name: Выпуск вне git (номер версии, описание, метка текущего)
         id: rel
         run: |
+          # Каталог выпуска задаём явно: и публикация, и загрузка ниже, и проверка сервера смотрят сюда.
+          # Пустой DATA_DIR в GitHub Actions — тоже значение: «не задан» и «задан пустым» вели себя по-разному,
+          # и из-за этого метка current уезжала в другой каталог. Один явный путь снимает весь класс ошибок.
+          export RELEASE_DIR="$PWD/data/releases"
           node scripts/release-publish.js --apk nudist.apk \
             --name "$(node -p "require('./public/apk.json').name")" \
             --sig "${{ steps.build.outputs.sig }}"
-          # Каталог — тот же, что у сервера: RELEASE_DIR, иначе <DATA_DIR>/releases, иначе data/releases.
-          REL="${RELEASE_DIR:-${DATA_DIR:-$PWD}/releases}"
+          # Каталог — не выдумываем свой: спрашиваем у серверного модуля, куда он положил выпуск.
+          # Раньше путь задавался в четырёх местах по-разному, и каждый раз одно место отставало:
+          # публикация в data/releases, чтение метки из releases/ — шаг падал на ровном месте.
+          REL="$(node -e "process.stdout.write(require('./server/release').releaseDir(process.cwd()))")"
           CODE="$(cat "$REL/current")"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "--- что записано ---"
@@ -149,7 +155,7 @@ jobs:
           ssh-keyscan -H 95.174.95.148 >> ~/.ssh/known_hosts 2>/dev/null || true
           DEST=/var/lib/nudist/releases
           ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mkdir -p $DEST/$CODE && sudo chown -R user1 $DEST && rm -rf /tmp/rel-$CODE && mkdir -p /tmp/rel-$CODE"
-          REL="${RELEASE_DIR:-${DATA_DIR:-$PWD}/releases}"
+          REL="$(node -e "process.stdout.write(require('./server/release').releaseDir(process.cwd()))")"
           scp -i ~/.ssh/id_deploy "$REL/$CODE/nudist.apk" "$REL/$CODE/apk.json" "user1@95.174.95.148:/tmp/rel-$CODE/"
           ssh -i ~/.ssh/id_deploy user1@95.174.95.148 "sudo mv /tmp/rel-$CODE/nudist.apk /tmp/rel-$CODE/apk.json $DEST/$CODE/ && printf '%s\n' $CODE | sudo tee $DEST/current >/dev/null && cat $DEST/current"
       - uses: actions/upload-artifact@v4
