@@ -97,6 +97,10 @@ jobs:
           echo "--- что записано ---"
           echo "current: $CODE"; cat "releases/$CODE/apk.json"
       - name: Проверить, что сервер отдаст именно этот файл
+        env:
+          # Сервер умеет подтягивать выпуск из GitHub Releases — на этой проверке это мешает: он забрал бы
+          # ПРЕДЫДУЩИЙ выпуск (новый ещё не опубликован) и честно отдал бы его. Проверяем именно свой файл.
+          APK_FROM_RELEASES: 'off'
         run: |
           # Поднимаем сервер с каталогом выпусков и смотрим /releases/current/nudist.apk и /api/version.
           node server/boot.js & SRV=$!
