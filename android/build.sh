@@ -57,6 +57,22 @@ rm -rf "$WEB"/js/admin.js "$WEB"/js/ask.js "$WEB"/js/start.js "$WEB"/js/start-qr
 find "$WEB" -type f | wc -l | xargs printf 'интерфейс в APK: файлов %s\n'
 du -sh "$WEB" | awk '{print "интерфейс в APK: " $1}'
 
+# ───── Отпечаток интерфейса внутрь APK
+# По нему приложение понимает, совпадает ли его копия с сервером (server/index.js + scripts/web-build.js).
+# Считаем ЛОКАЛЬНО, тем же модулем, что и сервер: сеть не нужна, и отпечаток не зависит от того, успел ли
+# сервер обновиться к моменту сборки. Телефон ничего не хеширует — читает готовое значение.
+if command -v node >/dev/null 2>&1; then
+  WBUILD="$(node -e "process.stdout.write(require(process.argv[1]).buildDoc(process.argv[2]).build)" "$(pwd)/../scripts/web-build.js" "$(pwd)/../public")"
+else
+  WBUILD=""
+fi
+case "$WBUILD" in
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+  *) echo "::error::не удалось посчитать отпечаток интерфейса (нужен node) — без него приложение не поймёт, что его копия устарела"; exit 1;;
+esac
+printf '%s' "$WBUILD" > "$WEB/web-build.txt"
+echo "отпечаток интерфейса в APK: $WBUILD"
+
 "$BT/aapt2" compile --dir "$W/res" -o "$W/res.zip"
 "$BT/aapt2" link -o "$W/app.apk" -I "$JAR" --manifest "$W/AndroidManifest.xml" --java "$W/gen" \
   --min-sdk-version 26 --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$W/res.zip"

@@ -156,7 +156,7 @@ function uiLang(req) {
 // чтобы скачать ровно эти файлы и больше ничего (фотографии, страницы правил и APK — отдельно).
 const WEB_SKIP = /^\/(index\.html|admin\.html|ask\.html|start\.html|start-phone\.jpg|css\/admin\.css|js\/admin\.js|js\/ask\.js|js\/start\.js|js\/start-qr\.js|nudist\.apk|sw\.js|promo\/|miniapps\/)/;
 let webListCache = { at: 0, list: [] };
-function webList() {
+function webListRaw() {
   const t = Date.now();
   if (t - webListCache.at < 60000 && webListCache.list.length) return webListCache.list;
   const list = [];
@@ -174,6 +174,16 @@ function webList() {
   webListCache = { at: t, list };
   return list;
 }
+
+function webList() { return webListRaw(); }
+
+/**
+ * Список интерфейса вместе с отпечатком. Отпечаток считается по списку и по размерам файлов — ровно
+ * та же формула, что у сборки APK (scripts/web-build.js), поэтому телефон ничего не хеширует.
+ */
+function webListDoc() { return require('../scripts/web-build.js').buildDoc(PUBLIC); }
+
+
 
 // Главная страница: картинка для ссылок (og:image) должна быть с полным адресом сайта. Адрес берём из SITE_URL, а без него — из запроса,
 // чтобы при смене домена превью в соцсетях не продолжало показывать на старый адрес.
@@ -195,26 +205,35 @@ function serveIndex(req, res) {
   const gz = !app && /\bgzip\b/.test(req.headers['accept-encoding'] || ''), body = gz ? c.gz : c.raw; if (gz) h['content-encoding'] = 'gzip'; else delete h.vary; h['content-length'] = body.length;
   res.writeHead(200, h); res.end(req.method === 'HEAD' ? undefined : body);
 }
+// ───── отпечаток интерфейса (build)
+// Им приложение решает, совпадает ли его встроенная копия с сервером. Считается по index.html И по всем
+// файлам из /api/web-list: правка в любом сценарии или стиле меняет отпечаток. Раньше был только index.html —
+// поэтому правки кода (в том числе починка двойного сокета) не доходили до тех, у кого приложение установлено:
+// index.html не менялся, отпечаток совпадал, и приложение продолжало показывать старую копию.
+// Формула одна для сервера и приложения (android/.../MainActivity.java, webBuild): sha256 по строкам
+// «отпечаток index.html» + «/путь» + «размер файла» в порядке /api/web-list. Размер, а не содержимое:
+// приложению не нужно скачивать 78 файлов на каждую проверку.
+function webBuild() { return webListDoc().build; }
+
 // ───── офлайн-кеш оболочки (service worker)
 // Браузер один раз скачивает все файлы интерфейса и дальше открывает приложение с диска, без единого запроса за кодом.
 // Версия — хеш содержимого: после выкладки новой версии браузер сам докачает её в фоне и предложит обновиться.
 const SW_SKIP = /^\/(admin\.html|ask\.html|start\.html|start-phone\.jpg|css\/admin\.css|js\/admin\.js|js\/ask\.js|js\/start\.js|js\/start-qr\.js|nudist\.apk|og\.png|sw\.js)$/;
-let swBody = null, swVer = '';
+let swBody = null, buildCache = { at: 0, v: '' };
 // Версия интерфейса — хеш всех его файлов. По ней открытое приложение узнаёт, что вышло обновление, и просит обновиться.
-function buildVer() { if (!swBody) swBody = buildSw(); return swVer; }
+// Кеш на 5 секунд: сервер работает долго, а файлы после выкладки меняются — отпечаток должен обновиться сам.
+function buildVer() {
+  if (Date.now() - buildCache.at > 5000) buildCache = { at: Date.now(), v: webBuild() };
+  return buildCache.v;
+}
 function buildSw() {
   const files = [], hash = crypto.createHash('sha1');
   const walk = dir => { for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else { const rel = '/' + path.relative(PUBLIC, f).split(path.sep).join('/'); if (!SW_SKIP.test(rel)) { files.push(rel); hash.update(rel).update(fs.readFileSync(f)); } } } };
   walk(PUBLIC);
   if (process.env.BUILD_SALT) hash.update(process.env.BUILD_SALT);      // для тестов: «выложить новую версию», не меняя файлов
-  // Отпечаток встроенного интерфейса — тот же, что считает приложение (SHA-256 по index.html, 12 символов).
-  // По нему приложение понимает, совпадает ли его копия с сервером, и решает, обновлять ли интерфейс.
-  // В тестах BUILD_SALT позволяет «выложить новую версию», не меняя файлов — учитываем его и здесь.
-  // Отпечаток для сборки приложения (его же сравнивает APK) — только по index.html.
-  let v; try { const ih = crypto.createHash('sha256').update(fs.readFileSync(path.join(PUBLIC, 'index.html'))); if (process.env.BUILD_SALT) ih.update(process.env.BUILD_SALT); v = swVer = ih.digest('hex').slice(0, 12); } catch (e) { v = swVer = hash.digest('hex').slice(0, 12); }
-  // А версия кеша оболочки — по ВСЕМ файлам интерфейса. Иначе правки в сценариях и стилях не доходили до тех,
-  // у кого приложение уже установлено: кеш считал себя свежим, потому что index.html не менялся, и старые файлы
-  // оставались на устройстве. AПК-отпечаток выше при этом не трогаем: он по-прежнему про index.html.
+  // Версия кеша оболочки — по ВСЕМ файлам интерфейса и по времени последней правки. Иначе правки в сценариях
+  // и стилях не доходили до тех, у кого приложение уже установлено: кеш считал себя свежим, потому что
+  // index.html не менялся, и старые файлы оставались на устройстве.
   // Хеш считается один раз, а живёт сервер долго — значит отпечаток должен обновляться сам,
   // иначе после правки файла кеш на устройствах останется прежним до перезапуска сервера.
   let cacheV = '';
@@ -314,7 +333,11 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/notify' && req.method === 'GET') { const a = sessionOf(req); if (a) { try { A.limit('notify:' + a.u.id, 90, 60000); } catch (e) { return json(res, 429, { error: 'Слишком часто' }); } } return Push.poll(req, res, url, a, json); }      // лента уведомлений для приложения на Android
     if (p === '/api/health') return json(res, 200, { ok: true, uptime: Math.round(process.uptime()), online: C.conns.size, db: { mb: Math.round((C.metrics.dbBytes || 0) / 104857.6) / 10, saveMs: C.metrics.saveMs || 0, unsavedMs: C.unsavedMs() }, cloud: Cloud.enabled ? { ok: !Cloud.status.lastError, savedAgo: Cloud.status.lastOk ? Math.round((Date.now() - Cloud.status.lastOk) / 1000) : null } : undefined, mirror: Cloud.mirrorStatus(), files: (u => u ? { mb: Math.round(u.bytes / 1048576), maxMb: Math.round(u.max / 1048576), count: u.files } : undefined)(Cloud.usage()) });
     if (p === '/api/version') return json(res, 200, { build: buildVer(), apk: Push.apkInfo(), cc: countryOf(req), ui: uiLang(req) });      // ui — язык интерфейса для страницы      // что сейчас выложено: интерфейс и сборка для Android
-    if (p === '/api/web-list') return json(res, 200, webList());      // что входит в интерфейс: приложение обновляет свою копию по этому списку
+    if (p === '/api/web-list') {      // что входит в интерфейс: приложение обновляет свою копию по этому списку
+      // ?build=1 — вместе со списком отдаём отпечаток (сборка APK вшивает его в приложение)
+      if (/[?&]build=1(&|$)/.test(req.url || '')) return json(res, 200, webListDoc());
+      return json(res, 200, webList());
+    }
     if (p === '/api/config') { const t = Date.now(); if (!memberCache || t - memberCache.at > 120000) memberCache = { at: t, n: Object.values(db.users).filter(u => !u.deleted && !u.bot).length }; return json(res, 200, { flags: A.pubFlags(), setup: A.setupNeeded() || undefined, tg: Tg.botName() || undefined, name: 'Нудист', version: '1.0.0', members: memberCache.n }); }
     if (p === '/api/track' && req.method === 'POST') { try { A.limit('trk:' + ipOf(req), 180, 60e3); } catch (e) { return json(res, 429, { error: 'Слишком часто' }); } const b = await readJson(req); return json(res, 200, Funnel.track(String(b.e || b.event || ''), Funnel.cleanUtm(b.utm ? { utm_source: b.utm.src, utm_medium: b.utm.med, utm_campaign: b.utm.cam, utm_content: b.utm.cnt } : b), b.ref, ipOf(req))); }      // статистика посадочной: визит, скачивание, открытие
     if (p === '/api/clientlog' && req.method === 'POST') {      // телефон сообщает, почему приложение не запустилось

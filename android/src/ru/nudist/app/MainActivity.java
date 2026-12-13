@@ -1250,7 +1250,7 @@ public class MainActivity extends Activity {
 
     /** Что кешируем в памяти: код и шрифты (их много и они мелкие), картинки читаем по мере надобности. */
     private static boolean cachedStatic(String p) {
-        return p.endsWith(".js") || p.endsWith(".css") || p.endsWith(".woff2") || p.endsWith(".svg") || p.endsWith(".json") || p.endsWith(".webmanifest");
+        return p.endsWith(".js") || p.endsWith(".css") || p.endsWith(".woff2") || p.endsWith(".svg") || p.endsWith(".json") || p.endsWith(".webmanifest") || p.endsWith(".txt");
     }
 
     /**
@@ -1312,9 +1312,20 @@ public class MainActivity extends Activity {
         return html.getBytes(StandardCharsets.UTF_8);
     }
 
-    /** Отпечаток встроенной копии интерфейса: совпадает с build сервера, если на сервере тот же код. */
+    /**
+     * Отпечаток встроенной копии интерфейса: совпадает с build сервера, если на сервере тот же код.
+     * Готовое значение вшивает сборка (android/build.sh → assets/public/web-build.txt) — оно посчитано
+     * на сервере по всем файлам интерфейса. Раньше считали на телефоне и только по index.html: правки
+     * в сценариях отпечаток не меняли, приложение считало свою копию свежей и не обновляло её.
+     * Если файла нет (сборка со своим сервером), считаем по index.html — как раньше.
+     */
     private String embeddedBuild() {
         try {
+            byte[] stamp = assetFile("web-build.txt");
+            if (stamp != null) {
+                String w = new String(stamp, StandardCharsets.UTF_8).trim();
+                if (w.matches("[0-9a-f]{12}")) return w;
+            }
             byte[] idx = assetFile("index.html");
             if (idx == null) return null;
             MessageDigest md = MessageDigest.getInstance("SHA-256");
