@@ -5,7 +5,8 @@
   "main": "server/boot.js",
   "scripts": {
     "start": "node server/boot.js",
-    "test": "node scripts/check-project.js && node scripts/web-build-test.js && node scripts/xss-test.js && node scripts/android-check.js && node scripts/smoke.js && node scripts/security-test.js && node scripts/ws-security-test.js && node scripts/mechanics-test.js && node scripts/schedule-test.js && node scripts/reply-test.js && node scripts/safety-code-test.js && node scripts/e2ee-test.js && node scripts/e2ee-restore-test.js && node scripts/migration-test.js"
+    "test": "node scripts/workflows-test.js && node scripts/check-project.js && node scripts/web-build-test.js && node scripts/xss-test.js && node scripts/android-check.js && node scripts/smoke.js && node scripts/security-test.js && node scripts/ws-security-test.js && node scripts/mechanics-test.js && node scripts/schedule-test.js && node scripts/reply-test.js && node scripts/safety-code-test.js && node scripts/e2ee-test.js && node scripts/e2ee-restore-test.js && node scripts/migration-test.js",
+    "yaml": "node scripts/workflows-test.js"
   },
   "engines": {
     "node": ">=18"

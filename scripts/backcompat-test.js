@@ -26,7 +26,9 @@ const ck = (name, ok, extra) => { total++; if (!ok) bad++; console.log(`  ${ok ?
   if (!fs.existsSync(path.join(OLD, 'server', 'boot.js'))) {
     console.log('  · старой версии нет (' + OLD + ') — проверка пропущена');
     console.log('    подготовить: git worktree add /tmp/oldrel <коммит-до-выкладки>');
-    process.exit(0);
+    // В CI пропуск означает, что ветку release не удалось достать: тогда проверка молча ничего не
+    // проверила бы, а отчёт был бы зелёным. Локально без worktree это нормально.
+    process.exit(process.env.CI ? 1 : 0);
   }
   const WS = require(path.join(OLD, 'server', 'vendor', 'ws'));
   const port = 3820 + Math.floor(Math.random() * 60), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nudist-compat-'));
@@ -54,6 +56,51 @@ const ck = (name, ok, extra) => { total++; if (!ok) bad++; console.log(`  ${ok ?
       setTimeout(() => res(false), 5000);
     });
     ck('новый клиент подключается к старому серверу (откат на ?token=)', entered);
+
+    // Тикет — удобство, а не условие входа. «Плохой день» на сервере: не только 404, но и 401/403/500,
+    // зависший ответ за прокси искажённый JSON. Во всех случаях клиент обязан подключиться по ?token=.
+    // Это же условие продублировано в public/js/core-lib.js (wsTicket: !r.ok → null, ожидание 2,5 с).
+    const http = require('http');
+    const scenarios = [
+      { name: '404 (прежняя версия сервера)', send: (rq, rs) => { rs.writeHead(404); rs.end(); } },
+      { name: '401 (протухший токен на прокси)', send: (rq, rs) => { rs.writeHead(401); rs.end(); } },
+      { name: '403 (WAF не пропускает)', send: (rq, rs) => { rs.writeHead(403); rs.end(); } },
+      { name: '429 (ограничение частоты)', send: (rq, rs) => { rs.writeHead(429); rs.end(); } },
+      { name: '500 (ошибка сервера)', send: (rq, rs) => { rs.writeHead(500); rs.end('boom'); } },
+      { name: '200 с мусором вместо JSON', send: (rq, rs) => { rs.writeHead(200, { 'content-type': 'application/json' }); rs.end('<html>'); } },
+      { name: '200 без тикета в ответе', send: (rq, rs) => { rs.writeHead(200, { 'content-type': 'application/json' }); rs.end('{}'); } },
+    ];
+    for (const sc of scenarios) {
+      const fake = http.createServer(sc.send);
+      await new Promise(r => fake.listen(0, '127.0.0.1', r));
+      const port2 = fake.address().port;
+      // та же логика wsTicket(): любой не-2xx → null; исключение (мусорный JSON) → null
+      const ticket = await (async () => {
+        try {
+          const r = await fetch(`http://127.0.0.1:${port2}/api/ws-ticket`, { method: 'POST' });
+          if (!r.ok) return null;
+          const j = await r.json();
+          return j && typeof j.ticket === 'string' ? j.ticket : null;
+        } catch (e) { return null; }
+      })();
+      const ws2 = await new Promise(res => {
+        const w = new WS(`ws://127.0.0.1:${port}/ws?` + (ticket ? 'ticket=' + ticket : 'token=' + tok));
+        w.on('message', d => { const q = JSON.parse(String(d)); if (q.ev === 'init') { w.close(); res(true); } });
+        w.on('error', () => res(false));
+        setTimeout(() => res(false), 5000);
+      });
+      ck(`тикет: ${sc.name} → вход по ?token=`, ws2);
+      fake.close();
+    }
+
+    // Сценарии выше повторяют логику wsTicket(), но настоящая функция живёт в core-lib.js.
+    // Проверяем и её саму: если кто-то заменит «любой не-2xx» на «только 404» или уберёт ожидание,
+    // вход в «плохой день» снова повиснет — и это должно ловиться здесь, а не на проде.
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'core-lib.js'), 'utf8');
+    const fn = (src.match(/async function wsTicket\(\)[\s\S]*?\n}/) || [''])[0];
+    ck('в клиенте: на любой не-2xx — откат на токен', /if \(!r\.ok\) return null/.test(fn), fn.slice(0, 80));
+    ck('в клиенте: ожидание тикета ограничено по времени', /setTimeout\(/.test(fn) && /2500/.test(fn), fn.slice(0, 80));
+    ck('в клиенте: висящий запрос отменяется', /abort\(\)/.test(fn), fn.slice(0, 80));
 
     const flow = await new Promise(res => {
       const ws = new WS(`ws://127.0.0.1:${port}/ws?token=${tok}`);

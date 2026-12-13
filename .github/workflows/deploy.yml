@@ -32,6 +32,8 @@ jobs:
         run: |
           for f in server/*.js; do node --check "$f"; done
           for f in public/js/*.js; do cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || { echo "::error file=$f::синтаксическая ошибка"; exit 1; }; done
+      - name: Файлы рабочих процессов разбираются (YAML)
+        run: node scripts/workflows-test.js
       - name: Целостность проекта (библиотеки на месте, методы интерфейса есть на сервере, переменные описаны, версия Android)
         run: node scripts/check-project.js
       - name: Главный путь (регистрация, вход, WebSocket, файлы)
@@ -58,6 +60,13 @@ jobs:
           node scripts/e2ee-restore-test.js
       - name: Старая база открывается новым кодом (миграция)
         run: node scripts/migration-test.js
+      # Новый интерфейс на прежнем сервере — обычное состояние в минуты выкладки. Берём ветку release
+      # (то, что сейчас на проде) и проверяем вход, отказы новых методов и поведение без тикета.
+      - name: Новый клиент работает со старым сервером (release)
+        run: |
+          git fetch --depth 1 origin release
+          git worktree add /tmp/oldrel FETCH_HEAD
+          node scripts/backcompat-test.js
       - name: Docker-образ собирается и запускается
         run: |
           docker build -t nudist:ci .

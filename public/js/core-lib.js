@@ -167,12 +167,26 @@ export function connect() {
 }
 /** Одноразовый тикет для сокета (см. server/ws-ticket.js). null — если сервер его не выдаёт. */
 async function wsTicket() {
+  // Одноразовый тикет — удобство, а не условие входа. Если сервер о нём не знает (прежняя версия),
+  // отвечает любой ошибкой (401/403/404/500) или просто молчит, подключаемся старым способом (?token=):
+  // человек должен попасть в чат и в «плохой день» на сервере. Ждём не дольше 2,5 с — раньше зависший
+  // запрос (прокси, WAF, ограничение частоты) держал вход без предела, и человек видел вечную загрузку.
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer = 0;
+  const slow = new Promise((_, no) => { timer = setTimeout(() => no(new Error('тикет не пришёл за 2,5 с')), 2500); });
   try {
-    const r = await fetch('/api/ws-ticket', { method: 'POST', headers: { authorization: 'Bearer ' + S.token } });
+    const r = await Promise.race([fetch('/api/ws-ticket', {
+      method: 'POST', headers: { authorization: 'Bearer ' + S.token }, signal: ctl ? ctl.signal : undefined,
+    }), slow]);
     if (!r.ok) return null;
     const j = await r.json();
     return j && typeof j.ticket === 'string' ? j.ticket : null;
   } catch (e) { return null; }
+  finally {
+    clearTimeout(timer);
+    // Запрос не нужен: соединение и так откроем по токену, а висящий запрос держал бы сокет.
+    if (ctl) { try { ctl.abort(); } catch (e) { /* уже завершился */ } }
+  }
 }
 function wireHandlers(sock, my) {
   sock.onopen = () => { backoff = 500; if (S.offline) { S.offline = false; bump(); } };

@@ -23,13 +23,25 @@ for f in server/*.js; do node --check "\$f"; done
 # иначе сервер молча лежит, пока кто-нибудь не посмотрит журнал.
 PREV=\$(cat "\$APP/.rev-prev" 2>/dev/null || true)
 # Снимок базы перед каждой выкладкой: код откатить легко, данные — нет. Храним 10 последних
-# (по одной на выкладку), рядом с базой, чтобы не потерялись при rsync (data исключён).
-if [ -f "\$APP/data/db.json" ]; then
-  BK="\$APP/data/backup-db"; mkdir -p "\$BK"
+# (по одной на выкладку). База лежит НЕ в каталоге кода: DATA_DIR задан в /etc/nudist.env
+# (/var/lib/nudist), поэтому APP/data здесь не бывает — берём путь из того же файла, что и служба.
+# У копий прежний владелец и права: чужой файл после восстановления сервер не прочтёт.
+if [ -f "$ENVF" ]; then . "$ENVF" 2>/dev/null || true; fi
+D="\${DATA_DIR:-/var/lib/nudist}"
+# Общий предел: 10 копий, но не больше \$LIMIT_MB мегабайт всего (база растёт — 50 МБ × 10 = 500 МБ).
+LIMIT_MB=256
+# Путь к базе ищем по порядку: DATA_DIR из окружения службы → /etc/nudist.env → /var/lib/nudist → data рядом
+# с кодом (так её кладёт локальный запуск). Молча пропустить снимок нельзя: это и есть страховка выкладки.
+for CAND in "\$D" "$DATA" "\$APP/data"; do [ -n "\$CAND" ] && [ -f "\$CAND/db.json" ] && { D="\$CAND"; break; }; done
+if [ -f "\$D/db.json" ]; then
+  BK="\$D/backup-db"; mkdir -p "\$BK"
   STAMP=\$(date -u +%Y%m%d-%H%M%S)
-  cp "\$APP/data/db.json" "\$BK/db.json.\${OLD:-pre}-\$STAMP" 2>/dev/null || true
+  cp -p "\$D/db.json" "\$BK/db.json.\${OLD:-pre}-\$STAMP" 2>/dev/null || true
   ls -1t "\$BK"/db.json.* 2>/dev/null | tail -n +11 | xargs -r rm -f
-  logger -t nudist-update "снимок базы: \$BK/db.json.\${OLD:-pre}-\$STAMP"
+  while [ "\$(du -sm "\$BK" 2>/dev/null | cut -f1)" -gt "\$LIMIT_MB" ]; do
+    ls -1t "\$BK"/db.json.* 2>/dev/null | tail -1 | xargs -r rm -f
+  done
+  logger -t nudist-update "снимок базы: \$BK/db.json.\${OLD:-pre}-\$STAMP (всего \$(du -sh "\$BK" | cut -f1))"
 fi
 [ -n "\$OLD" ] && echo "\$OLD" > "\$APP/.rev-prev"
 rsync -a --delete --exclude data --exclude android --exclude node_modules --exclude .git --exclude .rev --exclude .rev-prev --exclude releases ./ "\$APP"/
