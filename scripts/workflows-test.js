@@ -85,6 +85,32 @@ for (const f of files) {
   else console.log(`  ✓ ${f}`);
 }
 
+// Отступы шагов. GitHub разбирает YAML строго: если «- name:» оказался внутри блока run: | (съехавший
+// отступ), файл считается невалидным, и запуск падает «failure» без единого job'а. Наш упрощённый
+// разбор такое пропускает, поэтому проверяем отдельно: все «- name:» одного уровня (в шагах — 6 пробелов).
+console.log('Отступы шагов (- name:):');
+for (const f of files) {
+  const lines = fs.readFileSync(path.join(DIR, f), 'utf8').split('\n');
+  const errs = [];
+  let inBlock = -1;                                   // отступ блока run: |, внутри него отступы свободные
+  lines.forEach((line, n) => {
+    const ind = line.length - line.trimStart().length;
+    if (inBlock >= 0) {
+      if (line.trim() === '' || ind > inBlock) return; // тело блока (или пустая строка)
+      inBlock = -1;
+    }
+    const m = line.match(/^(\s*)run:\s*[|>][+-]?\s*$/);
+    if (m && !/^\s*- name:/.test(line)) inBlock = m[1].length;
+    const step = line.match(/^(\s+)- name:/);
+    if (step) {
+      // Шаг должен быть на одном уровне со своими соседями. У нас все шаги — 6 пробелов в jobs.<id>.steps.
+      if (step[1].length !== 6) errs.push(`${f}:${n + 1}: шаг с отступом ${step[1].length}, ожидается 6 → ${line.trim().slice(0, 60)}`);
+    }
+  });
+  if (errs.length) { bad++; console.log(`  ✗ ${f}`); for (const e of errs) console.log('      ' + e); }
+  else console.log(`  ✓ ${f}`);
+}
+
 // GitHub не разрешает secrets (и env) в условиях if, а также в jobs.<id>.if и в env на уровне workflow.
 // Файл при этом перестаёт разбираться ЦЕЛИКОМ: запуск падает «failure» без единого job'а, и понять это
 // по интерфейсу нельзя — видно только пустой список шагов. Именно так 13 декабря упала сборка APK.
