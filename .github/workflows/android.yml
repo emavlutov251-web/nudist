@@ -118,11 +118,17 @@ jobs:
             releases/*/apk.json
           make_latest: true
       - name: Положить выпуск на свой сервер
-        if: ${{ secrets.NUDIST_SERVER_KEY != '' }}
+        # Внимание: secrets нельзя использовать в if — GitHub не разрешает их в условиях, и файл
+        # перестаёт разбираться целиком: запуск падает «failure» без единого job'а (так и случилось).
+        # Проверка перенесена внутрь шага: нет ключа — шаг просто пропускает выкладку на сервер.
         env:
           KEY: ${{ secrets.NUDIST_SERVER_KEY }}
           CODE: ${{ steps.rel.outputs.code }}
         run: |
+          if [ -z "$KEY" ]; then
+            echo "::notice::NUDIST_SERVER_KEY не задан — выпуск остаётся в GitHub Releases и артефакте"
+            exit 0
+          fi
           # Каталог тот же, что читает сервер (RELEASE_DIR). Перезапуск не нужен: метку current сервер
           # читает при каждом запросе, сведения кеширует на 5 секунд.
           install -m 600 -D /dev/null ~/.ssh/id_deploy

@@ -85,6 +85,21 @@ for (const f of files) {
   else console.log(`  ✓ ${f}`);
 }
 
+// GitHub не разрешает secrets (и env) в условиях if, а также в jobs.<id>.if и в env на уровне workflow.
+// Файл при этом перестаёт разбираться ЦЕЛИКОМ: запуск падает «failure» без единого job'а, и понять это
+// по интерфейсу нельзя — видно только пустой список шагов. Именно так 13 декабря упала сборка APK.
+console.log('secrets и env не используются в условиях (GitHub это запрещает):');
+for (const f of files) {
+  const lines = fs.readFileSync(path.join(DIR, f), 'utf8').split('\n');
+  const hits = lines.map((l, i) => [l, i + 1]).filter(([l]) =>
+    /^\s*(if|unless):/.test(l) && /\b(secrets|env|vars)\./.test(l));
+  if (hits.length) {
+    bad++;
+    console.log(`  ✗ ${f}`);
+    for (const [l, n] of hits) console.log(`      ${f}:${n}: ${l.trim().slice(0, 90)} — проверку делайте внутри шага (env + if [ -z ])`);
+  } else console.log(`  ✓ ${f}`);
+}
+
 // Отдельно — то, из-за чего всё затевалось: ни одно название шага не должно содержать «: ».
 console.log('Названия шагов без двоеточий:');
 for (const f of files) {
