@@ -458,7 +458,12 @@ function chatView(chat, uid) {
     if (chat.type === 'dm' || chat.type === 'secret') v.peer = Object.keys(chat.members).find(u => u !== uid) || uid;
     if (chat.sk) { const k = streakOf(chat, uid); if (k) { v.streak = k; k.best = chat.sk.best || k.n; } const lost = streakLost(chat); if (lost) v.lost = { n: lost.n, plus: streakAlive(chat.sk) ? chat.sk.n : 0 }; if (k || lost) v.fix = fixLeft(db.users[uid]); }
     if (petable(chat)) v.pet = petView(chat, uid);
-    if (chat.type === 'secret') { v.keys = chat.keys; v.by = chat.by; }
+    if (chat.type === 'secret') {
+      v.keys = chat.keys; v.by = chat.by;
+      // Своя резервная копия ключа: нужна, чтобы новой вкладке или обновлённой странице было что восстановить
+      // (сама копия — шифротекст, сервер её не читает). Чужая копия не отдаётся никогда.
+      const b = chat.bak && chat.bak[uid]; if (b) v.bak = { at: b.at };
+    }
     if (chat.type === 'group' || chat.type === 'channel') {
       Object.assign(v, { perms: chat.perms, sign: chat.sign, approval: chat.approval, captcha: chat.captcha, price: chat.price, rules: chat.rules, color: chat.color });
       v.can = { send: can(chat, uid, 'send'), del: can(chat, uid, 'del'), pin: can(chat, uid, 'pin'), info: can(chat, uid, 'info'), invite: can(chat, uid, 'invite'), ban: can(chat, uid, 'ban'), promote: can(chat, uid, 'promote'), audit: can(chat, uid, 'audit'), mention: can(chat, uid, 'mention') };

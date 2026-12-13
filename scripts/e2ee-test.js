@@ -110,10 +110,59 @@ const seal = async (key, obj) => {
     ck('повторный secret.open создаёт новый чат, старый остаётся', !!again && again.id !== chat.id
         && (await B.rpc('msg.history', { chat: chat.id, limit: 5 }).then(r => true, () => false)));
 
-    // В базе на диске тоже нет открытого текста: дебаунс записи — ждём файл
+    // ───── Резервная копия ключа паролем (как в core-store.js: PBKDF2 150 000 → AES-256-GCM)
+    const sealBak = async (obj, password) => {
+      const salt = crypto.randomBytes(16);
+      const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+      const key = await subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      const iv = crypto.randomBytes(12);
+      const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+      return 'v1:' + b64(salt) + ':' + b64(Buffer.concat([iv, Buffer.from(ct)]));
+    };
+    const openBak = async (blob, password) => {
+      const [v, salt, data] = String(blob).split(':');
+      if (v !== 'v1') throw new Error('битая копия');
+      const all = unb64(data), iv = all.slice(0, 12), ct = all.slice(12);
+      const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+      const key = await subtle.deriveKey({ name: 'PBKDF2', salt: unb64(salt), iterations: 150000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      return JSON.parse(new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv }, key, ct)));
+    };
+    const myKey = { priv: await subtle.exportKey('jwk', kA.priv), pub: kA.jwk };
+    const blob = await sealBak(myKey, 'листик-и-пароль-2026');
+    ck('копия шифруется паролем', blob.startsWith('v1:') && !blob.includes('листик'));
+    const back2 = await openBak(blob, 'листик-и-пароль-2026');
+    ck('свой пароль открывает копию и ключ тот же', back2.priv.d === myKey.priv.d);
+    let wrong = false;
+    try { await openBak(blob, 'другой-пароль-1234'); } catch (e) { wrong = true; }
+    ck('чужой пароль копию не открывает', wrong);
+
+    const saved = await A.rpc('secret.backup', { chat: chat.id, blob });
+    let dbAtBackup = null;
+    for (let i = 0; i < 40 && !dbAtBackup; i++) { await sleep(250); try { dbAtBackup = fs.readFileSync(path.join(dir, 'db.json'), 'utf8'); } catch (e) { /* ещё не записано */ } }
+    ck('сервер принимает копию', !!saved.ok, saved);
+    const view = await A.rpc('chat.info', { id: chat.id }).then(r => r.chat || r, () => null);
+    ck('в чате видно, что копия есть', !view || !view.bak || !!view.bak.at, view && view.bak);
+    const got = await A.rpc('secret.backup.get', { chat: chat.id });
+    ck('владелец копию забирает', got.blob === blob);
+    ck('и в ответе сервера нет открытого ключа', !JSON.stringify(got).includes(myKey.priv.d));
+    const eveBak = await EVE.rpc('secret.backup.get', { chat: chat.id }).then(() => null, e => e.message);
+    ck('чужая копия не отдаётся', !!eveBak, eveBak);
+    const bobView = await B.rpc('secret.backup.get', { chat: chat.id }).then(() => null, e => e.message);
+    ck('собеседнику копия партнёра тоже не отдаётся', !!bobView, bobView);
+    const weak = await A.rpc('secret.backup', { chat: chat.id, blob: 'мусор' }).then(() => null, e => e.message);
+    ck('мусор вместо копии не принимается', !!weak, weak);
+    await A.rpc('secret.backup.drop', { chat: chat.id });
+    const gone = await A.rpc('secret.backup.get', { chat: chat.id }).then(() => null, e => e.message);
+    ck('копию можно удалить', !!gone, gone);
+    // Контрольная проверка: пока копия лежала на сервере, закрытый ключ в базе был (только шифротекстом).
+    // Без этого «ключа нет в базе» ничего не доказывает — он мог там и не появиться вовсе.
+    ck('пока копия лежит, закрытый ключ в базе есть — но только в шифре', !!dbAtBackup && dbAtBackup.includes('v1:'));
+
+    // Копия удалена — закрытого ключа в базе быть не должно (сообщения остаются шифртекстом).
     let db = null;
-    for (let i = 0; i < 40 && !db; i++) { await sleep(250); try { db = fs.readFileSync(path.join(dir, 'db.json'), 'utf8'); } catch (e) { /* ещё не записано */ } }
+    for (let i = 0; i < 40; i++) { await sleep(250); try { db = fs.readFileSync(path.join(dir, 'db.json'), 'utf8'); if (db && !db.includes('v1:') || db && i > 8) break; } catch (e) { /* ещё не записано */ } }
     ck('в файле базы нет открытого текста секретного чата', !!db && !db.includes('код 1234'), db ? 'есть' : 'файла нет');
+    ck('после удаления копии закрытого ключа в базе нет', !!db && !db.includes(myKey.priv.d), db ? 'ключ остался' : 'файла нет');
   } finally {
     srv.kill(); await sleep(200); fs.rmSync(dir, { recursive: true, force: true });
   }

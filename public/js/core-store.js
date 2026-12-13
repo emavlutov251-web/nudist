@@ -43,6 +43,50 @@ export function secretIssue(chat) {
   if (peer && pu && pu.pubKey && pu.pubKey.x !== peer.x) return 'peer';
   return null;
 }
+// ───── Резервная копия ключа секретного чата (по желанию, с паролем).
+// Ключ (закрытая часть ECDH) шифруется паролем прямо на устройстве: PBKDF2-SHA-256 на 150 000 кругов → AES-256-GCM.
+// На сервер уходит только шифротекст, пароль не покидает устройство. Поэтому копию можно хранить на сервере,
+// не отдавая ему переписку. Восстановление — на новом устройстве или после переустановки: тот же пароль,
+// тот же шифротекст, ключ снова у вас.
+const BAK_KDF = { name: 'PBKDF2', salt: null, iterations: 150000, hash: 'SHA-256' };
+const PASSWORD_MIN = 8;
+
+/** Зашифровать ключ паролем. Возвращает строку v1:<соль>:<шифротекст> — её и хранит сервер. */
+export async function backupSeal(chat, password) {
+  if (!subtle) throw new Error('Этот браузер не умеет шифровать');
+  if (!chat || chat.type !== 'secret') throw new Error('Копия ключа бывает только у секретного чата');
+  if (!password || password.length < PASSWORD_MIN) throw new Error('Пароль от ' + PASSWORD_MIN + ' символов: короче легко подобрать');
+  const my = local.get('ecdh.' + S.me.id), mine = chat.keys && chat.keys[S.me.id];
+  if (!my || !mine || mine.x !== my.pub.x) throw new Error('Ключ этого чата хранится на другом устройстве — копировать нечего');
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await subtle.deriveKey({ ...BAK_KDF, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify({ priv: my.priv, pub: my.pub })));
+  return 'v1:' + b64(salt) + ':' + b64(new Uint8Array([...iv, ...new Uint8Array(ct)]));
+}
+
+/** Расшифровать копию паролем и положить ключ на это устройство. */
+export async function backupOpen(chat, password, blob) {
+  if (!subtle) throw new Error('Этот браузер не умеет шифровать');
+  if (!blob || !password) throw new Error('Нужны копия и пароль');
+  const p = String(blob).split(':');
+  if (p.length !== 3 || p[0] !== 'v1') throw new Error('Копия повреждена');
+  const salt = unb64(p[1]), all = unb64(p[2]);
+  if (all.length < 13) throw new Error('Копия повреждена');
+  const iv = all.slice(0, 12), ct = all.slice(12);
+  const base = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await subtle.deriveKey({ ...BAK_KDF, salt }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  let obj;
+  try { obj = JSON.parse(new TextDecoder().decode(await subtle.decrypt({ name: 'AES-GCM', iv }, key, ct))); }
+  catch (e) { throw new Error('Пароль не подошёл'); }
+  if (!obj || !obj.priv || !obj.pub || !obj.pub.x) throw new Error('В копии нет ключа');
+  local.set('ecdh.' + S.me.id, { priv: obj.priv, pub: obj.pub });
+  keyCache.clear();
+  await rpc('me.pubkey', { jwk: { kty: 'EC', crv: 'P-256', x: obj.pub.x, y: obj.pub.y } }).catch(() => {});
+  return obj.pub;
+}
+
 export async function encryptFor(chat, obj) {
   const key = await chatKey(chat), iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));

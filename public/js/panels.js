@@ -1,6 +1,6 @@
 // Панель информации, профили, создание чатов, контакты, листики, папки и прочие диалоги.
 import { html, useState, useEffect, useRef, useMemo, Nm, S, bump, rpc, call, toast, Icon, Avatar, ChatAvatar, Badges, UserLabel, userLabel, LABEL_COLORS, cx, showMenu, openModal, closeModal, Modal, chatInfo, msgPreview, fmtFull, fmtShort, fmtDur, fmtNum, fmtSize, userName, lastSeen, copyText, download, confirmDlg, promptDlg, addUsers, Empty, Spinner, plural, TTL_OPTS, ttlLabel, isMuted, setSetting, debounce, Toggle, Tabs, uploadAvatar, esc } from './lib.js';
-import { openChat, openUser, safetyCode, e2eeAvailable, ensureKey } from './store.js';
+import { openChat, openUser, safetyCode, e2eeAvailable, ensureKey, backupSeal, backupOpen } from './store.js';
 import { NOTIF_SOUNDS, sfx, confetti } from './fun.js';
 import { PayBlock } from './pay.js';
 import { openShop } from './shop.js';
@@ -442,8 +442,53 @@ export function E2eeInfo({ id, chat }) {
       <p><b>Ключ хранится только у вас.</b> Поэтому на другом телефоне или после переустановки приложения старые сообщения этого чата не откроются — это плата за секретность.</p>
       <p><b>Что сервер всё же видит:</b> кто с кем переписывается и когда. Текст, фото и файлы — нет.</p>
       <p><b>Чего этот чат не умеет.</b> Ключ один на всю переписку и лежит в этом браузере. Кто получит доступ к вашему устройству или к ключу — прочитает и старые сообщения. Шифрование написано нами и независимой проверки не проходило: для вопросов жизни и свободы выбирайте проверенные приложения.</p>
+      <${KeyBackup} chat=${ch} />
       <${SafetyCode} chat=${ch} />
     </div><//>`;
+}
+/**
+ * Копия ключа секретного чата — по желанию и под паролем.
+ * Ключ шифруется паролем на устройстве (PBKDF2 → AES-256-GCM), сервер хранит только шифротекст и пароля не знает.
+ * Нужна для нового устройства или после переустановки приложения: иначе прежняя переписка пропадёт навсегда.
+ */
+function KeyBackup({ chat }) {
+  const [pw, setPw] = useState(''), [busy, setBusy] = useState(false), [note, setNote] = useState('');
+  const has = !!chat.bak;
+  const say = (t, err) => { setNote(t); if (err) toast(t, 'err'); };
+  const run = async fn => { setBusy(true); try { await fn(); } catch (e) { say(e.message, true); } finally { setBusy(false); } };
+
+  const save = () => run(async () => {
+    const blob = await backupSeal(chat, pw);
+    const r = await rpc('secret.backup', { chat: chat.id, blob });
+    setPw('');
+    say('Копия сохранена ' + new Date((r.at || Date.now()) * 1000).toLocaleString('ru-RU') + '. Пароль помните? Без него копия бесполезна.');
+    bump();
+  });
+  const restore = () => run(async () => {
+    const r = await rpc('secret.backup.get', { chat: chat.id });
+    await backupOpen(chat, pw, r.blob);
+    setPw('');
+    say('Ключ восстановлен на этом устройстве — сообщения должны открыться. Перезагружаем…');
+    setTimeout(() => location.reload(), 900);
+  });
+  const drop = () => run(async () => {
+    await rpc('secret.backup.drop', { chat: chat.id });
+    say('Копия удалена с сервера. Ключ остаётся только на этом устройстве.');
+    bump();
+  });
+
+  return html`<div class="key-bak">
+    <b>Копия ключа для нового устройства</b>
+    <p>Ключ шифруется паролем <i>на этом устройстве</i>, на сервер уходит только шифротекст — прочитать копию без пароля нельзя даже администратору. Пароль не сохраняем: забудете — копия пропадёт.</p>
+    <input type="password" autocomplete="new-password" placeholder="Пароль от 8 символов" value=${pw} disabled=${busy} onInput=${e => setPw(e.target.value)} />
+    <div class="kb-row">
+      ${!has && html`<button class="btn sm" disabled=${busy || pw.length < 8} onClick=${save}>Сохранить копию</button>`}
+      ${has && html`<button class="btn sm" disabled=${busy || pw.length < 8} onClick=${restore}>Восстановить из копии</button>`}
+      ${has && html`<button class="btn sm ghost" disabled=${busy} onClick=${drop}>Удалить копию</button>`}
+      <span class="hint">${has ? 'Копия сохранена ' + new Date((chat.bak.at || 0) * 1000).toLocaleDateString('ru-RU') : 'Копии нет: переписка живёт только на этом устройстве'}</span>
+    </div>
+    ${note && html`<p class="hint">${note}</p>`}
+  </div>`;
 }
 export function InfoPanel({ chat }) {
   if (chat.server) return html`<${ServerPanel} chat=${chat} />`;

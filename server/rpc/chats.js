@@ -35,6 +35,34 @@ out['secret.open'] = (c, p) => {
   return chatView(ch, c.uid);
 
 };
+// ───── Резервная копия ключа секретного чата (по желанию, с паролем).
+// Ключ шифруется на устройстве паролем (PBKDF2), сервер получает уже шифротекст и пароля не знает:
+// прочитать копию без пароля нельзя даже администратору. Нужна для нового устройства или после
+// переустановки приложения — иначе прежняя переписка остаётся недоступной навсегда.
+out['secret.backup'] = (c, p) => {
+  const ch = getChat(c, p.chat);
+  need(ch.type === 'secret', 'Копия ключа бывает только у секретного чата');
+  need(ch.members && ch.members[c.uid], 'Чат не ваш');
+  need(p.blob && typeof p.blob === 'string' && p.blob.length <= 8000, 'Некорректная копия ключа');
+  need(/^v1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(p.blob), 'Некорректная копия ключа');
+  ch.bak = ch.bak || {};
+  ch.bak[c.uid] = { blob: p.blob, at: now() };
+  save();
+  return { ok: true, at: ch.bak[c.uid].at };
+};
+out['secret.backup.get'] = (c, p) => {
+  const ch = getChat(c, p.chat);
+  need(ch.type === 'secret', 'Копия ключа бывает только у секретного чата');
+  const b = ch.bak && ch.bak[c.uid];
+  need(b, 'Для этого чата копия ключа не сохранена');
+  return { blob: b.blob, at: b.at };
+};
+out['secret.backup.drop'] = (c, p) => {
+  const ch = getChat(c, p.chat);
+  need(ch.type === 'secret', 'Копия ключа бывает только у секретного чата');
+  if (ch.bak && ch.bak[c.uid]) { delete ch.bak[c.uid]; if (!Object.keys(ch.bak).length) delete ch.bak; save(); }
+  return { ok: true };
+};
 function setChatUsername(ch, n) {
   n = str(n, 32).replace(/^@/, '');
   if (n === (ch.username || '')) return;

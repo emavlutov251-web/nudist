@@ -1041,6 +1041,11 @@ article.post footer { font-size: inherit; color: inherit; }
 /* ── значок сквозного шифрования в шапке секретного чата */
 .e2ee { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: .68em; font-weight: 700; letter-spacing: .03em; color: #fff; background: #1F9D57; cursor: pointer; vertical-align: middle; }
 .e2ee-info { display: flex; flex-direction: column; gap: 10px; } .e2ee-info p { line-height: 1.45; }
+.key-bak { border: 1px solid var(--line, #2c3440); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.key-bak p { margin: 0; opacity: .85; }
+.key-bak input { width: 100%; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line, #2c3440); background: transparent; color: inherit; font: inherit; }
+.kb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.kb-row .hint { opacity: .7; font-size: 12px; }
 
 /* ── покупки за рубли */
 .payb { padding: 14px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--r-l, 12px); background: var(--card); } .payb h3 { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; } .payb h5 { margin: 10px 0 6px; color: var(--ink2); font-size: .78em; text-transform: uppercase; letter-spacing: .05em; }
