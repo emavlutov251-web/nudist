@@ -132,7 +132,11 @@ out['msg.send'] = (c, p) => {
   const payload = buildPayload(c, chat, p);
   const fx = hook.fx(user(c)); if (fx && payload.type !== 'service') payload.fx = fx;      // эффект сообщения из магазина
   if (p.at) {
-    const at = int(p.at, 0, now() + 366 * 864e5); need(at > now() + 3000, 'Время отправки должно быть в будущем');
+    const at = int(p.at, 0, now() + 366 * 864e5);
+    need(at > now() + 3000, 'Время отправки должно быть в будущем');
+    // int() молча подрезает значение до верхней границы, поэтому «через год» проходило бы как «через 366 дней».
+    // Человек должен узнать, что сообщение не отправится, а не искать его в очереди через полгода.
+    need(Number(p.at) <= now() + 366 * 864e5, 'Отложить можно не дальше чем на год вперёд');
     need(db.scheduled.filter(x => x.from === c.uid).length < 100, 'Слишком много отложенных сообщений');
     const item = { id: id(), chat: chat.id, from: c.uid, p: payload, at }; db.scheduled.push(item); save();
     return { scheduled: item };

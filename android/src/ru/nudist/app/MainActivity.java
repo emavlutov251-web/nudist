@@ -1479,7 +1479,14 @@ public class MainActivity extends Activity {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
                 try {
-                    Intent i = params.createIntent();
+                    // Photo Picker (Android 13+, на старых — системный «Файлы»): страница просит картинку — отдаём
+                    // выбор фото без доступа ко всему хранилищу. Приложению видно только выбранное, разрешение
+                    // на галерею не нужно. Всё остальное (музыка, документы) — как раньше, через файлы.
+                    boolean picture = false;
+                    for (String t : params.getAcceptTypes()) if (t != null && (t.startsWith("image") || t.contains("image"))) picture = true;
+                    Intent i = picture && Build.VERSION.SDK_INT >= 33
+                            ? new android.content.Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+                            : params.createIntent();
                     if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     startActivityForResult(i, REQ_FILE);
                 } catch (ActivityNotFoundException e) {
