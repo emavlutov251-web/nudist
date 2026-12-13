@@ -46,7 +46,7 @@ const sig = args.sig ? String(args.sig).trim() : '';
 // releases/ рядом с кодом. Иначе публикация кладёт выпуск в одно место, а сервер ищет в другом, и
 // «выпуск выложен» превращается в 404 (так и было в проверке сборки 5.1).
 const dir = path.resolve(args.dir || process.env.RELEASE_DIR
-  || path.join(process.env.DATA_DIR || root, 'releases'));
+  || path.join(process.env.DATA_DIR || path.join(root, 'data'), 'releases'));
 const dst = path.join(dir, String(code));
 fs.mkdirSync(dst, { recursive: true });
 
