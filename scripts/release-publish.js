@@ -42,7 +42,11 @@ const name = String(args.name || meta.name || '');
 const news = args.news ? String(args.news).split('|').map(s => s.trim()).filter(Boolean)
   : Array.isArray(meta.news) ? meta.news.map(String) : [];
 const sig = args.sig ? String(args.sig).trim() : '';
-const dir = path.resolve(args.dir || process.env.RELEASE_DIR || path.join(root, 'releases'));
+// Тот же путь по умолчанию, что у сервера (server/release.js): <DATA_DIR>/releases, а без DATA_DIR —
+// releases/ рядом с кодом. Иначе публикация кладёт выпуск в одно место, а сервер ищет в другом, и
+// «выпуск выложен» превращается в 404 (так и было в проверке сборки 5.1).
+const dir = path.resolve(args.dir || process.env.RELEASE_DIR
+  || path.join(process.env.DATA_DIR || root, 'releases'));
 const dst = path.join(dir, String(code));
 fs.mkdirSync(dst, { recursive: true });
 

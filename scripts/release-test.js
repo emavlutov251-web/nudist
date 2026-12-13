@@ -41,6 +41,30 @@ console.log('Выпуск приложения (APK):');
   if (saveRel === undefined) delete process.env.RELEASE_DIR; else process.env.RELEASE_DIR = saveRel;
 }
 
+// 0б. Публикация и сервер должны смотреть в ОДИН каталог, иначе «выпуск выложен» превращается в 404
+{
+  const { execFileSync } = require('child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nudist-pub-'));
+  const apk = path.join(tmp, 'nudist.apk'); const b = Buffer.alloc(300 * 1024); b.write('PK', 0, 'latin1'); fs.writeFileSync(apk, b);
+  const env = { ...process.env }; delete env.RELEASE_DIR; env.DATA_DIR = path.join(tmp, 'data');
+  // copyа проекта во временный каталог: release-publish по своей работе ещё и приводит public/apk.json
+  // в согласие с выпуском — на настоящем проекте это испортило бы номер версии прямо во время теста.
+  const proj = path.join(tmp, 'proj');
+  fs.mkdirSync(path.join(proj, 'public'), { recursive: true });
+  fs.mkdirSync(path.join(proj, 'scripts'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'public', 'apk.json'), path.join(proj, 'public', 'apk.json'));
+  fs.copyFileSync(path.join(__dirname, 'release-publish.js'), path.join(proj, 'scripts', 'release-publish.js'));
+  try {
+    execFileSync(process.execPath, [path.join(proj, 'scripts', 'release-publish.js'), '--apk', apk, '--code', '77', '--name', '7.7'], { cwd: proj, env, encoding: 'utf8' });
+    delete require.cache[require.resolve('../server/release.js')];
+    const saveRel = process.env.RELEASE_DIR; process.env.RELEASE_DIR = ''; process.env.DATA_DIR = path.join(tmp, 'data');
+    const RR = require('../server/release.js');
+    ck('публикация и сервер кладут/ищут выпуск в одном каталоге', RR.current(proj) && RR.current(proj).code === 77, JSON.stringify(RR.current(proj)));
+    delete process.env.RELEASE_DIR; if (saveRel !== undefined) process.env.RELEASE_DIR = saveRel;
+  } catch (e) { ck('публикация и сервер кладут/ищут выпуск в одном каталоге', false, e.message.slice(0, 150)); }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { /* пусто */ }
+}
+
 // 1. Номер версии в двух местах
 const mainJava = fs.readFileSync(path.join(ROOT, 'android', 'src', 'ru', 'nudist', 'app', 'MainActivity.java'), 'utf8');
 const appVer = Number((mainJava.match(/APP_VERSION = (\d+)/) || [])[1]);
