@@ -83,7 +83,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final String ACTION_CHANGE_SERVER = "ru.nudist.app.CHANGE_SERVER";
     private static final int REQ_FILE = 1, REQ_PERM = 2, REQ_NOTIFY = 3;
-    private static final int APP_VERSION = 51;      // 5.1: копия ключа под паролем, QR-сверка, закрепление ключа сервера, вход без тикета за 2,5 с
+    private static final int APP_VERSION = 52;      // 5.2: пустой экран после входа исправлен, интерфейс скачивается и сверяется
     private static final long SHARE_MAX = 100L * 1024 * 1024;      // больше сервер всё равно не примет
     private static final int SHARE_FILES = 10;
     /** Приложение сейчас на экране: служба уведомлений в это время молчит. */
@@ -218,9 +218,12 @@ public class MainActivity extends Activity {
                     File tmp = new File(getFilesDir(), "web/" + build + ".tmp");
                     deleteTree(tmp);
                     if (!tmp.mkdirs() && !tmp.isDirectory()) return;
+                    int got = 0;
                     for (int i = 0; i < files.length(); i++) {
                         String rel = files.getString(i);
-                        if (rel == null || rel.contains("..") || rel.startsWith("/")) continue;
+                        if (rel == null) continue;
+                        while (rel.startsWith("/")) rel = rel.substring(1);      // сервер отдаёт пути с ведущим «/» (/api/web-list)
+                        if (rel.isEmpty() || rel.contains("..")) continue;
                         byte[] body = fetchBytes(server + "/" + rel);
                         if (body == null) { deleteTree(tmp); prefs.edit().putString("webSkip", build).apply(); return; }      // недокачали — попробуем завтра
                         if (!looksLikeText(rel, body)) {      // приехало сжатое или битое: такую версию не берём вовсе
@@ -231,7 +234,12 @@ public class MainActivity extends Activity {
                         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) { deleteTree(tmp); return; }
                         FileOutputStream out = new FileOutputStream(f);
                         try { out.write(body); } finally { try { out.close(); } catch (Throwable ignored) { } }
+                        got++;
                     }
+                    // Пустой набор — это не «версия скачана», а несовпадение формата списка. Раньше здесь
+                    // помечалась успешная загрузка нуля файлов, и подпись «интерфейс обновлён» была ложью.
+                    if (got == 0) { deleteTree(tmp); prefs.edit().putString("webSkip", build).apply(); return; }
+
                     File dst = new File(getFilesDir(), "web/" + build);
                     deleteTree(dst);
                     if (!tmp.renameTo(dst)) { deleteTree(tmp); return; }

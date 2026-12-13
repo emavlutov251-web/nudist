@@ -54,5 +54,25 @@ const appv = Number((/APP_VERSION = (\d+);/.exec(rd('android/src/ru/nudist/app/M
 appv && appv === Number(apk.code) ? ok(`версия приложения Android одна и та же в исходнике и в apk.json: ${apk.name} (${appv})`) : fail(`версия Android расходится: в исходнике ${appv}, в public/apk.json ${apk.code}`);
 if (/nudist-leaf/.test(rd('android/build.sh'))) fail('в android/build.sh снова зашит пароль хранилища ключа');
 
+// 5. целость объявления состояния S
+// В 5.1 строка с waiting: 0 получила комментарий // в конце и поглотила соседние поля
+// (me, users, chats, servers, msgs, hist…) — всё после «//» стало комментарием.
+// Синтаксис остался целым, сборка прошла, а приложение навсегда застряло на «Снимаем лишнее…»:
+// обработчик init падал на S.users. Ловим это кодом, а не глазами.
+{
+  const src = rd('public/js/core-lib.js');
+  const block = /export const S = \{([\s\S]*?)\n\};/.exec(src);
+  const must = ['token', 'ready', 'me', 'users', 'chats', 'servers', 'msgs', 'hist', 'settings', 'ui'];
+  if (!block) fail('не нашёл объявление export const S в public/js/core-lib.js');
+  else {
+    // Убираем комментарии и строковые литералы, чтобы остались только настоящие поля.
+    const code = block[1].replace(/\/\/[^\n]*/g, '').replace(/'[^']*'|"[^"]*"/g, '""');
+    const lost = must.filter(k => !new RegExp('(?:^|[,{\\s])' + k + '\\s*:').test(code));
+    lost.length
+      ? fail(`public/js/core-lib.js: в состоянии S нет полей ${lost.join(', ')} — вероятно, их съел комментарий в той же строке`)
+      : ok(`состояние S объявляет все нужные поля (${must.length})`);
+  }
+}
+
 console.log(bad ? `ПРОВАЛОВ: ${bad}` : 'Проект цел.');
 process.exit(bad ? 1 : 0);

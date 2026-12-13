@@ -12,7 +12,9 @@ export const DEFAULT_SETTINGS = {
   noise: true, echo: true, ptt: false, scale: 1, transcribe: false, folders: [], recentEmoji: ['👍', '❤️', '😂', '🔥', '🍃', '😮', '😢', '🙏'], gifs: [], stickers: [], hiddenPacks: [], searchHistory: [], autoArchive: false, beta: false, bossTitle: 'Отчёт_Q3_финал_v7.xlsx',
 };
 export const S = {
-  token: null, ready: false, offline: false, waiting: 0,     // waiting — сколько запросов ждёт ответ дольше двух секунд me: null, users: {}, chats: {}, servers: {}, msgs: {}, hist: {}, typing: {}, rooms: {}, stories: [], flags: {}, prices: {}, sys: null, conn: null,
+  // waiting — сколько запросов ждёт ответ дольше двух секунд
+  token: null, ready: false, offline: false, waiting: 0, me: null,
+  users: {}, chats: {}, servers: {}, msgs: {}, hist: {}, typing: {}, rooms: {}, stories: [], flags: {}, prices: {}, sys: null, conn: null,
   settings: structuredClone(DEFAULT_SETTINGS), toasts: [], modals: [], menu: null, viewer: null, storyView: null, player: null,
   ui: { chat: null, thread: null, server: null, folder: 'all', panel: false, list: true, archive: false, q: '', reply: null, edit: null, sel: null, boss: false, jump: null, trail: [], hub: null },
 };
